@@ -1,6 +1,6 @@
 # bbhx — WordPress Exploit Toolkit
 
-**Versi:** `2.0.0`
+**Versi:** `2.1.0`
 **Bahasa:** PHP 8.1+ (single file, CLI)
 **Dites di:** Windows + PHP 8.2.12, WordPress 7.2 (lab lokal)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command
@@ -23,7 +23,18 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v2.0.0 (rilis terakhir) — rename ke bbhx
+### v2.1.0 (rilis terakhir) — modul PRO Elements / Elementor Pro (CVE-2026-32475)
+
+- **Modul unauth baru** buat `pro-elements` & `elementor-pro` ≤ 4.2.1:
+  - Cari halaman published (REST `pages` + `posts`, fallback link homepage + sitemap) → parse `<form class="elementor-form">` → ambil `post_id`, `form_id`, dan field `<input type="file" name="form_fields[...]">` yang **non-required**.
+  - Eksploit: submit ke `wp-admin/admin-ajax.php` (`action=elementor_pro_forms_send_form`) dengan **2 file di field yang sama**: `[0]` file kosong (`filename=""`) + `[1]` payload. Bug di `modules/forms/fields/upload.php`: `if ( ! $required && UPLOAD_ERR_NO_FILE === $file['error'] ) return;` (harusnya `continue`) → payload index 1 gak pernah divalidasi tapi tetep di-move ke `wp-content/uploads/elementor/forms/<uniqid>.php`.
+  - Nama file gak bisa dikontrol (`uniqid()`) → dicari lewat **timing brute-force**: `uniqid()` selalu terjadi *sebelum* response diterima, jadi tool probe kandidat nama file (`curl_multi`) mundur dari waktu response diterima; fallback melebar dari estimasi kalibrasi. Detail + biaya probe di [Modul unauth](#modul-unauth-tanpa-kredensial).
+- **Deteksi versi plugin digeneralisasi**: fallback `changelog.txt` (heading versi pertama, mis. `#### 4.1.0 - 2026-05-26` / `= 4.4.4 - ...`). Sebelumnya cuma `revslider` yang punya fallback. Ini yg bikin `pro-elements` kebaca versinya walau `readme.txt`-nya 0 byte.
+- **Deteksi plugin diperketat** di server yang nge-blok `.php` (nginx / WordOps): file penanda `.php` cuma dihitung "terpasang" kalau code 200 (403 = tidak conclusif), plus `probe_plugin_statics()` (readme / changelog / license / release_log).
+- **Opsi baru**: `--pe-max`, `--pe-conc`, `--pe-time`, `--pe-alt` (coba ekstensi PHP alternatif di versi yang udah ditambal).
+- `selftest` nambah: matching versi `pro-elements`/`elementor-pro` (4.2.1 kena, 4.2.2+ gak), parser form `pe_parse_forms()`, konversi timing ↔ nama file `pe_us_hex()`/`pe_hex_us()`.
+
+### v2.0.0 — rename ke bbhx
 
 - **Rename total ke `bbhx`** (biar gak bentrok sama tool lain yang udah pakai nama `php2shell`):
   - file utama `php2shell.php` → `bbhx.php`
@@ -150,6 +161,10 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 | `--shell-url URL` | Paksa pakai shell tertentu (skip cache / pencarian). |
 | `--timeout N` | Timeout HTTP per request, detik (default 20). |
 | `--ua STRING` | Custom User-Agent. |
+| `--pe-max N` | Batas probe timing brute-force buat nyari nama file Elementor Forms (default `150000`). |
+| `--pe-conc N` | Koneksi paralel saat probe timing (default `40`). |
+| `--pe-time SEC` | Batas waktu total pencarian nama file via timing (default `180`). |
+| `--pe-alt` | Kalau versi > 4.2.1 (udah ditambal): coba upload biasa pakai ekstensi PHP alternatif (`php8`/`php9`/`php10`) yang mungkin diizinkan `file_types` admin. |
 | `--json` | Output JSON murni di stdout (buat dipipe ke `jq` / tool lain). Log debug ke stderr. Gagal total tetap exit code 1. |
 | `--no-color` | Matiin warna ANSI. |
 | `--debug` | Log debug ke stderr (`[dbg] ...`). |
@@ -213,13 +228,13 @@ php bbhx.php selftest
 
 ## Alur kerja "bbhx"
 
-1. **Recon** — deteksi WordPress (meta generator / RSS / `readme.html`), plugin + versi (probe `readme.txt`, fallback file utama plugin), theme, user (`wp-json /wp/v2/users`, redirect `/author/<slug>`, atau body class `author-<slug>` di `/?author=N`), uploads, cek umum.
+1. **Recon** — deteksi WordPress (meta generator / RSS / `readme.html`), plugin + versi (probe `readme.txt` → `changelog.txt`/`release_log.txt` → file utama plugin; penanda statis + file utama `.php` cuma dihitung kalau code 200), theme, user (`wp-json /wp/v2/users`, redirect `/author/<slug>`, atau body class `author-<slug>` di `/?author=N`), uploads, cek umum.
 2. **Vuln match** — plugin + versi dicocokkan ke `vuln_db()`; temuan umum: xmlrpc aktif, wp-json aktif, user enum, `debug.log` bocor, backup `wp-config` bocor, file manager terdeteksi.
 3. **Auth** (kalau ada `-U/-P`) — coba login (di `brute` pakai `xmlrpc.php` `system.multicall`, fallback `wp-login.php`; di `shell` pakai `wp-login.php` + cookie jar temp).
 4. **Acquire shell** (`acquire_shell()`), urutan strateginya:
    1. **Cache** — shell lama di state file masih hidup? pakai itu.
    2. **elFinder unauth (wp-file-manager ≤ 6.8, CVE-2020-25213)** — `cmd=open` ke `wp-content/plugins/wp-file-manager/lib/php/connector.minimal.php` buat dapet `cwd.hash` + `cwd.url`, lalu `cmd=upload` ke root volume (`lib/files/`). Fallback bikin subfolder `bbhx` via `cmd=mkdir`.
-   3. **Plugin unauth lain** (semua tanpa kredensial, dicoba kalau plugin terdeteksi): `simple-file-list` ≤ 4.2.2, `revslider` ≤ 3.0.95, `wp-symposium` ≤ 14.11. Detail di [Modul unauth](#modul-unauth-tanpa-kredensial).
+   3. **Plugin unauth lain** (semua tanpa kredensial, dicoba kalau plugin terdeteksi): `simple-file-list` ≤ 4.2.2, `revslider` ≤ 3.0.95, `wp-symposium` ≤ 14.11, `pro-elements` / `elementor-pro` ≤ 4.2.1. Detail di [Modul unauth](#modul-unauth-tanpa-kredensial).
    4. **Login**, lalu coba berurutan:
       - **REST media upload** — `POST /?rest_route=/wp/v2/media` + `X-WP-Nonce` (normalnya ditolak WP karena mime `.php` gak diizinkan; tetap dicoba kalau-kalau ada filter mime).
       - **Plugin zip upload** — zip plugin `bbhxshell` lewat `plugin-install.php?tab=upload` → `update.php?action=upload-plugin` → shell di `wp-content/plugins/bbhxshell/bbhxshell.php`.
@@ -240,6 +255,8 @@ Semua plugin di `vuln_db()` punya jalur unauth yang dicoba `acquire_shell()` **s
 | `simple-file-list` | ≤ 4.2.2 | CVE-2020-36847 | `wp-content/plugins/simple-file-list/ee-upload-engine.php` (upload `.png`) → `ee-file-engine.php` (rename ke `.php`) | `wp-content/uploads/simple-file-list/<nama-random>.php` |
 | `revslider` | ≤ 3.0.95 | CVE-2014-9735 | `wp-admin/admin-ajax.php` → `action=revslider_ajax_action`, `client_action=update_plugin`, `update_file=@zip` | `wp-content/plugins/revslider/temp/update_extract/revslider/<shell>` |
 | `wp-symposium` | ≤ 14.11 | CVE-2014-10021 | `wp-content/plugins/wp-symposium/server/php/index.php` (atau `mobile-files/server/php/index.php`) multipart `uploader_uid`, `uploader_dir`, `uploader_url`, `files[]` | `wp-content/plugins/wp-symposium/server/php/<rand>/<shell>` atau `/<rand>/<shell>` |
+| `pro-elements` | ≤ 4.2.1 | CVE-2026-32475 | `wp-admin/admin-ajax.php` → `action=elementor_pro_forms_send_form` + multipart `form_fields[<field>][0]` (file kosong) & `[1]` (payload) | `wp-content/uploads/elementor/forms/<uniqid>.php` |
+| `elementor-pro` | ≤ 4.2.1 | CVE-2026-32475 | sama kayak `pro-elements` (plugin Elementor Pro asli) | `wp-content/uploads/elementor/forms/<uniqid>.php` |
 
 ### Catatan per modul
 
@@ -247,7 +264,19 @@ Semua plugin di `vuln_db()` punya jalur unauth yang dicoba `acquire_shell()` **s
 - **simple-file-list (CVE-2020-36847)** — butuh plugin **aktif** dan folder `wp-content/uploads/simple-file-list/` udah ada (dibuat plugin saat shortcode/list-nya dibuka). Shell diupload sebagai `<name>.png` (lolos whitelist ekstensi) dengan token `md5('unique_salt' . timestamp)`, lalu di-rename lewat `ee-file-engine.php` (`eeFileAction=Rename|<name>.php`) — fungsi rename gak cek ekstensi. Nama file random `bbhx<hex>`. Kalau admin ganti upload dir dari default, modul gagal (path default di-hard-code).
 - **revslider (CVE-2014-9735)** — butuh plugin **aktif** (hook `wp_ajax_nopriv_revslider_ajax_action`). Zip sengaja cuma berisi `revslider/<shell>` (tanpa `revslider.php`) supaya plugin asli gak ketimpa; handler `updatePlugin()` udah terlanjur ekstrak zip ke `temp/update_extract/` sebelum validasi folder, jadi shell tetap mendarat walau respons abis itu error "Wrong update extracted folder". Respons dianggap sukses kalau body memuat `Update in progress`. Versi patched (≥ 3.0.96) → `admin-ajax.php` balas `0` karena hook nopriv udah dicabut.
 - **wp-symposium (CVE-2014-10021)** — plugin **gak harus aktif**; cukup file plugin ada di `wp-content/plugins/wp-symposium/`. Multipart dikirim ke `server/php/index.php` dengan `uploader_dir=./<rand>/` — **wajib folder random baru**, karena `UploadHandler` manggil `recursive_remove_directory($upload_dir)` dan bakal ngapus isi folder kalau lo pakai folder yang udah ada (mis. `./`). `upload_dir` relatif ikut cwd PHP: kalau cwd = folder script (umum di Apache/php-fpm) shell ada di `.../server/php/<rand>/<shell>`; kalau cwd = docroot shell ada di `/<rand>/<shell>`. Tool verifikasi dua-duanya.
-- **Deteksi versi** — `simple-file-list` & `wp-symposium` dari `readme.txt` (`Stable tag`); `revslider` premium gak punya `readme.txt`, jadi versi diambil dari `release_log.txt` (`version 3.0.95`) atau header `revslider.php` (`Version: ...`). Kalau readme dihapus, deteksi plugin pakai file penanda di `probe_plugin_files()` (`ee-simple-file-list.php`, `revslider.php`, `wp-symposium.php` / `server/php/index.php`).
+- **pro-elements / elementor-pro (CVE-2026-32475)** — detail paling banyak, baca dulu:
+  - **Syarat target**: (1) plugin `pro-elements` / `elementor-pro` **≤ 4.2.1** (patched di 4.2.2: `return` jadi `continue`), (2) ada halaman published yang punya **widget Form** Elementor, (3) field **File Upload** di form itu **non-required** (`required` bikin `validation()` tambah error "No file was uploaded." dan return sebelum payload diproses).
+  - **Yang dikirim**: `POST /wp-admin/admin-ajax.php` (tanpa nonce, hook nopriv) dgn `action=elementor_pro_forms_send_form`, `post_id`, `form_id`, `queried_id`, `referrer`, field lain diisi nilai dummy heuristik (email/number/date/dll, field hidden & pilihan ikut bawaan), plus field upload: `[0]` = part dengan `filename=""` (PHP jadiin `UPLOAD_ERR_NO_FILE`, dikirim pakai `CURLStringFile` — butuh PHP 8.1+) dan `[1]` = payload `bbhx.php`.
+  - **Kenapa jalan**: `validation()` loop semua file di field; pas ketemu file kosong (non-required) dia `return` — bukan `continue` — jadi file payload di index berikutnya gak pernah divalidasi (ekstensi `.php` yang di-blacklist lolos), tapi `process_field()` tetep nge-skip yg error dan nge-move yg payload.
+  - **Nama file**: `uniqid() . '.' . ext` (13 hex: 8 hex detik + 5 hex mikrodetik), `wp_unique_filename()` kalau bentrok → **gak bisa dikontrol**. Solusinya timing brute-force:
+    - `uniqid()` dipanggil saat `process_field()` → selalu terjadi **sebelum** response diterima client. Jadi probe kandidat nama file dimulai **mundur dari waktu response diterima** (`T1 - 1ms`); kandidat yg ketemu = waktu yg cocok sama `uniqid()`.
+    - Biaya = (sisa kerja server setelah `uniqid()` + perjalanan balik network). Di lab: ~8.700 probe ≈ 8 dtk pada ~1.100 req/s. Di target remote lebih lambat (RTT) — makanya ada `--pe-max`, `--pe-conc`, `--pe-time`.
+    - Fase cadangan: kalau form punya action lambat setelah upload (mis. email SMTP, bikin `T1` jauh di belakang `uniqid()`), tool juga nyoba sekitar estimasi `T0 + durasi request kalibrasi` (request kalibrasi = payload tanpa file kosong → ditolak "This file type is not allowed." → durasinya dipakai buat estimasi).
+    - Probe di-hit kalau body respons memuat `BBHX_OK` (shell tereksekusi) atau penanda source (`bbhx webshell` → file ada tapi server gak mengeksekusi).
+  - **Versi > 4.2.1 (patched)**: modul langsung bilang "sudah ditambal" dan nyaranin kredensial. Kalau dipaksa (`--pe-alt`), tool coba upload biasa pakai ekstensi PHP alternatif `php8`/`php9`/`php10` — cuma lolos kalau admin nyantumin ekstensi itu di `file_types` field; seringnya **ke-upload tapi gak dieksekusi** server sebagai PHP (di `php -S` cuma `.php` yg dieksekusi). Jujur di output, gak dibesarin.
+  - **Hasil probe / upload path**: shell selalu mendarat di `wp-content/uploads/elementor/forms/` (dibuat plugin saat upload pertama). Kalau `wp_upload_dir()` site-nya di-alias (mis. `/storage/`), file tetap di path itu; tool pakai URL default `/wp-content/uploads/elementor/forms/`.
+  - **Server yang nge-blok `.php` di `wp-content`** (mis. nginx + WordOps deny rule): file shell upload bakal dibalas `403` (bukan dieksekusi) → modul lapor "file ketemu TAPI tidak dieksekusi" atau "nama file tidak ketemu". Itu perilaku server, bukan bug tool.
+- **Deteksi versi** — `simple-file-list`, `wp-symposium`, `wp-file-manager`, `elementor-pro` dari `readme.txt` (`Stable tag`); `pro-elements` `readme.txt`-nya 0 byte → versi diambil dari `changelog.txt` (heading pertama: `#### 4.1.0 - 2026-05-26`); `revslider` premium gak punya `readme.txt` → `release_log.txt` atau header `revslider.php`. File penanda non-`readme.txt`: `probe_plugin_statics()` (statis) & `probe_plugin_files()` (file utama `.php`, cuma dihitung kalau code 200 — di server nginx yg deny `.php` di `wp-content`, file penanda `.php` balas 403 dan **tidak** dihitung biar gak false positive).
 
 ### Hasil tes lab lokal
 
@@ -259,11 +288,22 @@ Lab: WordPress 7.2 + SQLite, PHP 8.2.12, `php -S 127.0.0.1:8080`. Semua tes **ta
 | `simple-file-list` | 4.2.2 (aktif) | downloads.wordpress.org | `vuln` hit CVE-2020-36847; `shell` → `[simple-file-list (png -> php rename)]`; `cmd`, `exploit`, `--json` jalan |
 | `revslider` | 2.3.91 (aktif) | bundle tema Avada lama (`dev-ext/Avada-Theme` di GitHub) | `vuln` hit CVE-2014-9735; `shell` → `[revslider (update_plugin zip)]`; `cmd` jalan |
 | `wp-symposium` | 14.11 (non-aktif) | downloads.wordpress.org | `vuln` hit CVE-2014-10021; `shell` → `[wp-symposium (UploadHandler)]`; `cmd`, `exploit`, `--json` jalan |
+| `pro-elements` | 4.1.0 (aktif) | zip proelements.org | `vuln` hit CVE-2026-32475; `shell` **tanpa `-U/-P`** → `[pro-elements (CVE-2026-32475 form upload)]`, ketemu via 8.790 probe (~8 dtk di lab); `cmd` jalan; `--json` jalan |
+| `pro-elements` | 4.4.2 (aktif, patched) | zip proelements.org | `vuln` gak hit; `shell` → peringatan "sudah ditambal" + saran kredensial (gak crash); `shell --pe-alt` → `.php8` ke-upload tapi **gak dieksekusi** `php -S` → output jujur "file ketemu TAPI tidak dieksekusi sebagai PHP" |
 
 Catatan jujur soal tes:
 
 - Binary `revslider` **3.0.95 persisnya** gak ketemu sumber publiknya; yang dites adalah **2.3.91 asli** (masih dalam rentang rentan `< 3.0.96`) yang jalur `update_plugin`-nya sama dengan exploit CVE-2014-9735. Di PHP 8.2 plugin ini perlu 1 baris shim kompatibilitas di lab (`create_function()` di `inc_php/functions_wordpress.class.php` diganti closure); gak ada patch keamanan yang diubah.
 - `simple-file-manager ≤ 2.4.1` **tidak dipakai** karena gak ada bukti vuln-nya (plugin aslinya cuma viewer/editor sampai 1.3.1 dan udah ditutup 2022).
+- `pro-elements` di lab = plugin asli dari zip `proelements.org` (4.1.0 & 4.4.2), gak disuntik patch.
+
+### Hasil tes target asli (usbypkp.ac.id)
+
+Bukan lab — target beneran yang lo punya (nggak diubah apa-apa, cuma baca + submit form):
+
+- **PRO Elements 4.4.2** (kebaca dari `changelog.txt`; `readme.txt`-nya 0 byte) → **udah ditambal** utk CVE-2026-32475, `vuln` clean.
+- **Gak ada widget Form Elementor** di 500 URL publik (sitemap: 468 post + 14 page + 16 prodi + 2 block) — form yang ada cuma **Forminator** (`/form-pendaftaran-wakil-rektor/`). Jadi modul unauth ini emang gak punya bahan buat jalan di situ; `shell` cuma bilang "form Elementor dgn field File Upload tidak ketemu".
+- Catatan server: nginx (WordOps) deny semua `.php` di `wp-content/` & `/storage/` (403), jadi shell yg diupload ke `uploads/elementor/forms/` gak bakal dieksekusi lewat URL di sana. Eksekusi cuma jalan di file `.php` yang di-include WP (front controller / `wp-admin`).
 
 ---
 
@@ -282,17 +322,25 @@ Catatan jujur soal tes:
 ## Output JSON (`--json`)
 
 - Stdout cuma JSON valid; pesan debug (`--debug`) ke stderr.
-- Key tergantung action, mis. `scan` → `tool`, `target`, `wp`, `plugins`, `themes`, `users`, `uploads`, `checks`, `vulns`, `wp_file_manager`; `shell` → `target`, `shell`; `cmd` → `cmd`.
+- Key tergantung action, mis. `scan` → `tool`, `target`, `wp`, `plugins`, `themes`, `users`, `uploads`, `checks`, `vulns`, `wp_file_manager`; `shell` → `target`, `shell`, `pe_upload`; `cmd` → `cmd`.
+- `pe_upload` cuma muncul kalau jalur Elementor Forms kepakai: `{ "ext": "php", "status": "shell" | "found-noexec", "url": "...", "probes": 8790, "secs": 7.9 }`.
 - Contoh:
 
 ```json
 {
-  "tool": { "name": "bbhx", "version": "2.0.0" },
+  "tool": { "name": "bbhx", "version": "2.1.0" },
   "target": "http://127.0.0.1:8080",
   "shell": {
-    "url": "http://127.0.0.1:8080/wp-content/plugins/wp-symposium/server/php/bbhxabc123/bbhx.php",
-    "type": "wp-symposium (UploadHandler)",
+    "url": "http://127.0.0.1:8080/wp-content/uploads/elementor/forms/6b35102e27264.php",
+    "type": "pro-elements (CVE-2026-32475 form upload)",
     "user": null
+  },
+  "pe_upload": {
+    "ext": "php",
+    "status": "shell",
+    "url": "http://127.0.0.1:8080/wp-content/uploads/elementor/forms/6b35102e27264.php",
+    "probes": 8790,
+    "secs": 7.9
   }
 }
 ```
@@ -336,6 +384,12 @@ rm -f /tmp/bbhx_*
 - **simple-file-list**: upload dir default `/wp-content/uploads/simple-file-list/`; kalau admin ganti setting-nya, modul gagal.
 - **revslider**: hanya versi `< 3.0.96`; `3.0.96+` aman dari CVE-2014-9735.
 - **wp-symposium**: versi `≤ 14.11` (fixed 14.12/15.1). Tool nyoba `server/php/index.php` lalu varian `mobile-files/server/php/index.php`.
+- **pro-elements / elementor-pro (CVE-2026-32475)**:
+  - Butuh **≤ 4.2.1**. Di 4.2.2+ (`return` → `continue`) trik file kosong udah gak ngefek; tool cuma ngasih peringatan + saran kredensial (kecuali `--pe-alt`).
+  - Butuh halaman published yang punya **widget Form** + field **File Upload non-required**. Form required / form lain (Forminator, WPForms, dll) gak kepakai.
+  - **Timing brute-force itu berat**: nama file `<uniqid>.php` gak bisa dikontrol, jadi ditebak lewat probe (default sampai 150k probe / 180 dtk). Di lab ~8 dtk; di target remote bisa 1–3 menit. Kalau gagal, naikkan `--pe-max` / `--pe-time` atau turunkan `--pe-conc`.
+  - File shell **tinggal di server** (gak dihapus) — hapus manual lewat FTP/SSH kalau mau bersih.
+  - Butuh `CURLStringFile` (PHP **8.1+**) buat part file kosong; kalau gak ada, modul skip dengan pesan jelas.
 - **Shell bisa ketinggalan di server** kalau verifikasi gagal (mis. zip revslider udah ekstrak tapi koneksi putus) — selalu bersih-bersih manual setelah tes.
 - **`brute` tanpa `-P`** pakai daftar password umum bawaan; tanpa `-U` pakai user `admin`.
 - **JSON mode**: kalau `shell` / `exploit` gagal total, tool langsung exit 1 tanpa output JSON (record `shell: null` gak sempat dicetak). Kalau sukses, stdout cuma JSON valid.
@@ -352,6 +406,7 @@ rm -f /tmp/bbhx_*
   - `wp-content/uploads/simple-file-list/bbhx*.php` (dan `bbhx*.png` kalau ada yang gagal di-rename)
   - `wp-content/plugins/revslider/temp/update_extract/` (isinya `<shell>.php` + `revslider.zip`)
   - `wp-content/plugins/wp-symposium/server/php/bbhx*/` (atau `<docroot>/bbhx*/` kalau shell mendarat di root web)
+  - `wp-content/uploads/elementor/forms/*.php` (hasil exploit PRO Elements / Elementor Pro; folder + `index.php`/`.htaccess`-nya biarin aja kalau formnya masih dipakai)
 - Hapus state/cookie lokal: `Remove-Item "$env:TEMP\bbhx_*" -Force`.
 
 ---
@@ -369,9 +424,9 @@ DB bawaan ada di fungsi `vuln_db()` dalam `bbhx.php` — formatnya array:
 ],
 ```
 
-Entri cocok kalau versi terdeteksi `<= max` (`version_compare`). Daftar plugin yang di-probe (selain yang kelihatan di HTML) ada di `probe_plugin_slugs()`; file penanda plugin (fallback kalau `readme.txt` 404) ada di `probe_plugin_files()`.
+Entri cocok kalau versi terdeteksi `<= max` (`version_compare`). Daftar plugin yang di-probe (selain yang kelihatan di HTML) ada di `probe_plugin_slugs()`; file penanda plugin ada di `probe_plugin_statics()` (statis: readme / changelog / license / release_log) dan `probe_plugin_files()` (file utama `.php`, cuma dihitung kalau code 200).
 
-Isi bawaan **v2.0.0**:
+Isi bawaan **v2.1.0**:
 
 | Target | Versi rentan | CVE | Keterangan |
 |---|---|---|---|
@@ -380,6 +435,8 @@ Isi bawaan **v2.0.0**:
 | `simple-file-list` | ≤ 4.2.2 | CVE-2020-36847 | upload `.png` → rename `.php`, unauth |
 | `revslider` | ≤ 3.0.95 | CVE-2014-9735 | `update_plugin` zip upload, unauth |
 | `wp-symposium` | ≤ 14.11 | CVE-2014-10021 | `UploadHandler` unauth upload |
+| `pro-elements` | ≤ 4.2.1 | CVE-2026-32475 | Elementor Form File Upload: file kosong di index 0 bikin validasi `return` → upload `.php` unauth |
+| `elementor-pro` | ≤ 4.2.1 | CVE-2026-32475 | sama (plugin Elementor Pro asli) |
 
 ---
 
@@ -400,3 +457,4 @@ bbhx/
 - CVE-2014-9735 — Slider Revolution (revslider) < 3.0.96 missing authorization → arbitrary file upload via `update_plugin`; Metasploit `wp_revslider_upload_execute`, EDB-35385
 - CVE-2014-10021 — WP Symposium ≤ 14.11 `UploadHandler.php` unrestricted file upload; EDB-35543
 - CVE-2017-5487 — WordPress ≤ 4.7.1 REST API content injection
+- CVE-2026-32475 — Elementor Pro / PRO Elements ≤ 4.2.1 `modules/forms/fields/upload.php` `validation()` pakai `return` (bukan `continue`) saat field upload non-required ketemu file kosong (`UPLOAD_ERR_NO_FILE`) → file payload berikutnya lolos validasi; PoC/Nuclei: `CVE-2026-32475.yaml`, Patchstack (timing brute-force nama file), Wordfence
