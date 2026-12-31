@@ -46,6 +46,7 @@ function probe_plugin_slugs() {
         'revslider', 'woocommerce', 'elementor', 'elementor-pro', 'pro-elements',
         'forminator', 'ninja-forms', 'ninja-forms-uploads', 'acf', 'acf-extended',
         'the-events-calendar', 'activitypub', 'gravityforms', 'wp-rocket', 'locateandfilter', 'ics-calendar',
+        'header-footer-elementor', 'hostinger-reach', 'modern-cart', 'woocommerce-payments', 'wp-live-chat-support',
         'contact-form-7', 'wordpress-seo',
         'wp-symposium', 'akismet', 'hello-dolly', 'classic-editor',
         'wp-fastest-cache', 'litespeed-cache', 'wordfence', 'updraftplus', 'jetpack',
@@ -76,6 +77,11 @@ function probe_plugin_statics($slug) {
         'wp-rocket'        => ['readme.txt'],
         'locateandfilter'  => ['readme.txt', 'README.txt'],
         'ics-calendar'     => ['readme.txt'],
+        'header-footer-elementor' => ['readme.txt'],
+        'hostinger-reach'  => ['readme.txt'],
+        'modern-cart'      => ['readme.txt'],
+        'woocommerce-payments' => ['readme.txt'],
+        'wp-live-chat-support' => ['readme.txt'],
     ];
     return $map[$slug] ?? [];
 }
@@ -366,6 +372,14 @@ function vuln_db() {
             ['slug' => 'wp-rocket', 'max' => '3.24.1', 'title' => 'WP Rocket: beacon rocket_beacon (nopriv) simpan preload_fonts URL attacker -> Host Fonts Locally download CSS/font attacker -> nulis file ngikut path+ekstensi URL apa adanya (.php) = RCE unauth', 'cve' => 'CVE-2026-125812', 'type' => 'Beacon -> RCE'],
             ['slug' => 'locateandfilter', 'max' => '1.7.1', 'title' => 'LocateAndFilter: nonce check preview partial + getMarkers dikomentari -> marker PHP ketulis ke cache-preview.json lalu di-include get_local_file_contents() = RCE unauth (Linux)', 'cve' => 'CVE-2026-116625', 'type' => 'Cache include -> RCE'],
             ['slug' => 'ics-calendar', 'max' => '12.3.2', 'title' => 'ICS Calendar: AJAX r34ics_ajax (nopriv) key invalid js_args[args] gak di-unset + extract() di display_calendar -> args mentah (title/url/view) = feed ICS external/SSRF + konten attacker; print+ajax_key nimpa opsi r34ics_ajax_args_<hex> (bukan RCE)', 'cve' => 'belum ada (fixed 12.4.0)', 'type' => 'Args injection/SSRF'],
+            ['slug' => 'elementor', 'max' => '4.4.4', 'title' => 'Elementor <= 4.4.4: Contributor+ stored XSS via link custom attributes + REST _elementor_data (fixed 4.4.5; 4.4.4 juga kena XSS SVG/Interactions/Template)', 'cve' => 'CVE-2026-162850, WPSEC-2026-6891, WPSEC-2026-6892', 'type' => 'Auth (Contributor+) Stored XSS'],
+            ['slug' => 'header-footer-elementor', 'max' => '2.9.9', 'title' => 'HFE / Ultimate Addons: unauth arbitrary shortcode execution via search query (Search + Breadcrumbs widget, cache elemen; fixed 2.9.10) — probe read-only', 'cve' => 'WPSEC-2026-6703', 'type' => 'Unauth Shortcode Exec (probe)'],
+            ['slug' => 'hostinger-reach', 'max' => '1.8.9', 'title' => 'Hostinger Reach <= 1.8.9: unauth contact list/tag manipulation via REST contact/optinmonster (fixed 1.8.8) + Author+ IDOR form sync (fixed 1.8.10)', 'cve' => 'WPSEC-2026-2568, WPSEC-2026-2569, WPSEC-2026-2857, WPSEC-2026-2858', 'type' => 'Unauth data manipulation / Auth IDOR'],
+            ['slug' => 'litespeed-cache', 'max' => '7.9.5', 'title' => 'LiteSpeed Cache <= 7.9.5: unauth cache exposure (multisite activate page / WooCommerce guest details / comment blocks; fixed 7.9.6) + Admin+ multisite settings update (fixed 7.9.5)', 'cve' => 'WPSEC-2026-6800, WPSEC-2026-6799, WPSEC-2026-6798, WPSEC-2026-5150', 'type' => 'Cache Exposure / Auth Settings'],
+            ['slug' => 'modern-cart', 'max' => '1.1.3', 'title' => 'Modern Cart <= 1.1.3: Authenticated (Shop Manager+) stored XSS via product name di title attribute cart recommendation (fixed 1.1.4)', 'cve' => 'WPSEC-2026-5074', 'type' => 'Auth (Shop Manager+) Stored XSS'],
+            ['slug' => 'woocommerce', 'max' => '11.4.1', 'title' => 'WooCommerce <= 11.4.1: unauth cached store pages info exposure + Shop Manager+/Editor+ stored XSS, priv escalation & arbitrary function call (fixed 11.4.2)', 'cve' => 'WPSEC-2026-6893, WPSEC-2026-6894, WPSEC-2026-6895, WPSEC-2026-6896, WPSEC-2026-6897', 'type' => 'Auth XSS/PrivEsc + Cache Exposure'],
+            ['slug' => 'woocommerce-payments', 'max' => '10.7.2', 'title' => 'WooPayments 10.7.x <= 10.7.2: stored XSS via POST intent_id di order note (fixed 10.7.3; branch lain 10.8.2/10.9.2/11.3.2 dst; 10.7.2 juga security update) — cek patch per-branch', 'cve' => 'belum ada (advisory WooCommerce 2026-12-31)', 'type' => 'Auth Stored XSS'],
+            ['slug' => 'wp-live-chat-support', 'max' => '10.0.17', 'title' => '3CX Live Chat <= 10.0.17: stored XSS via REST autoconfigure callus_url (butuh nonce) + check_update tanpa nonce/cap (fixed 10.0.18 / 10.0.19)', 'cve' => 'belum ada (fixed 10.0.18/10.0.19)', 'type' => 'Auth Stored XSS / Missing Auth'],
         ],
         'themes' => [
             ['slug' => 'flozen-theme', 'max' => '1.5.0', 'title' => 'Flozen (NasaTheme): AJAX wp_handle_upload + zip_packet_font -> ZIP diekstrak ke uploads/nasa-custom-fonts tanpa filter ekstensi = upload PHP unauth', 'cve' => 'CVE-2025-49071', 'type' => 'Upload -> RCE'],

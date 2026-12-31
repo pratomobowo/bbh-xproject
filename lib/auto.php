@@ -37,6 +37,14 @@ function auto_vector_map() {
         'acf-extended'         => ['kind' => 'admin', 'method' => 'form[render] callable -> admin baru'],
         'the-events-calendar'  => ['kind' => 'reset', 'method' => 'komentar event gadget -> reset password admin'],
         'ics-calendar'         => ['kind' => 'info',  'method' => 'AJAX args injection (feed/SSRF/opsi; bukan shell)'],
+        'elementor'            => ['kind' => 'info',  'method' => 'Contributor+ stored XSS (butuh login)'],
+        'header-footer-elementor' => ['kind' => 'info', 'method' => 'unauth shortcode exec via search query (probe read-only; belum jalur shell)'],
+        'hostinger-reach'      => ['kind' => 'info',  'method' => 'unauth contact list/tag manipulation via REST (butuh akun Reach)'],
+        'litespeed-cache'      => ['kind' => 'info',  'method' => 'cache exposure / Admin+ multisite settings (bukan shell)'],
+        'modern-cart'          => ['kind' => 'info',  'method' => 'Shop Manager+ stored XSS / input validation (bukan shell)'],
+        'woocommerce'          => ['kind' => 'info',  'method' => 'Shop Manager+/Editor+ XSS, priv esc, cache exposure (butuh login)'],
+        'woocommerce-payments' => ['kind' => 'info',  'method' => 'stored XSS via order note intent_id (butuh akses)'],
+        'wp-live-chat-support' => ['kind' => 'info',  'method' => 'stored XSS autoconfigure callus_url (butuh nonce) / check_update'],
         'core'                 => ['kind' => 'info',  'method' => 'core CVE (SQLi/injection; butuh kredensial)'],
     ];
 }

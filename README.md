@@ -1,6 +1,6 @@
 # bbhx — WordPress Exploit Toolkit
 
-**Versi:** `3.6.1`
+**Versi:** `3.7.0`
 **Bahasa:** PHP 8.1+ (CLI, multi-file: `bbhx.php` + `lib/*.php`)
 **Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar, tema NasaTheme mock)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command / panel web
@@ -23,7 +23,27 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v3.6.1 (rilis terakhir) — fix false-positive verify shell (soft-404 "Halaman ini tidak ada") + kandidat cwd wp-symposium
+### v3.7.0 (rilis terakhir) — advisory 8 plugin (Des 2026) + probe read-only HFE (WPSEC-2026-6703)
+
+- **`vuln_db()` nambah 8 plugin** (advisory Des 2026, verifikasi dari WPSec + wp.org changelog):
+  - `elementor` ≤ 4.4.4 — Contributor+ stored XSS via link custom attributes + REST `_elementor_data` (fixed 4.4.5; `CVE-2026-162850`, `WPSEC-2026-6891`, `WPSEC-2026-6892`).
+  - `header-footer-elementor` (HFE / Ultimate Addons) ≤ 2.9.9 — **unauth arbitrary shortcode execution via search query** (Search + Breadcrumbs widget, cache elemen; fixed 2.9.10; `WPSEC-2026-6703`, CVSS 5.6).
+  - `hostinger-reach` ≤ 1.8.9 — unauth contact list/tag manipulation via REST contact/optinmonster (fixed 1.8.8) + Author+ IDOR form sync (fixed 1.8.10).
+  - `litespeed-cache` ≤ 7.9.5 — unauth cache exposure (multisite activate page / WooCommerce guest details / comment blocks; fixed 7.9.6) + Admin+ multisite settings update (fixed 7.9.5).
+  - `modern-cart` ≤ 1.1.3 — Shop Manager+ stored XSS via product name di title attribute cart recommendation (fixed 1.1.4; `WPSEC-2026-5074`).
+  - `woocommerce` ≤ 11.4.1 — unauth cached store pages info exposure + Shop Manager+/Editor+ stored XSS, priv escalation & arbitrary function call (fixed 11.4.2; `WPSEC-2026-6893`..`6897`).
+  - `woocommerce-payments` 10.7.x ≤ 10.7.2 — stored XSS via `$_POST['intent_id']` di order note (fixed 10.7.3; branch lain 10.8.2/10.9.2/11.3.2 dst; cek patch per-branch).
+  - `wp-live-chat-support` ≤ 10.0.17 — stored XSS via REST `autoconfigure` `callus_url` (butuh nonce) + `check_update` tanpa nonce/cap (fixed 10.0.18/10.0.19).
+  - `probe_plugin_slugs()` + `probe_plugin_statics()` ikut nambah 5 slug baru (sinkron 23 plugin); `auto_vector_map()` nambah 8 vektor kind `info` (bukan shell).
+- **Modul baru `lib/mod-hfe.php`** (prefix `hfe_*`, **read-only, bukan jalur shell**; action CLI `hfe`, juga dipanggil `scan`/`vuln`):
+  - `hfe_ver_vuln()`: rentan kalau `1.5.0 ≤ v < 2.9.10` (null kalau versi gak diketahui).
+  - `hfe_markers()`: detek `hfe-search-form__input` / `hfe-search-button-wrapper`, `hfe-breadcrumbs`, `ehf-header|ehf-footer|ehf-template-`.
+  - `hfe_probe()`: GET `/?s=[hfe_current_year]` (URL-encoded) → `hfe_reflect_check()` cari (a) bracket mentah `[hfe_current_year]` di value input Search / teks breadcrumb (`raw_reflect`), (b) tahun sekarang sudah menggantikan shortcode (`executed`), plus potongan `evidence`. `print_hfe()` nampilin versi, marker, dan status indikasi/eksekusi.
+  - **Selftest** 54 cek hijau (+2: `vuln plugin 2026-12` — 8 plugin kena di versi target, versi patched aman, HFE 2.9.6 kena / 2.9.10 aman; `hfe probe helper` — marker, raw_reflect vs executed vs neutralized `&#x5B;..&#x5D;`, evidence).
+  - **Tes lab Linux** (WSL, `/opt/hfe-lab`: WP 7.2 SQLite, Elementor 4.4.4 + HFE 2.9.6 aktif, header template pakai Search + Breadcrumbs widget): `hfe` → `header-footer-elementor 2.9.6 -> RENTAN WPSEC-2026-6703`, marker search/breadcrumbs/ehf-header, warning bracket mentah + evidence `<input ... class="hfe-search-form__input" ... value="[hfe_current_year]">`.
+  - **Catatan jujur**: di lab WP 7.2 + Elementor 4.4.4 eksekusi `[hfe_current_year]` **belum kebukti** — shortcode di atribut `<input>` dibuang `wp_kses_one_attr` (input bukan tag allowed post) dan breadcrumb (widget dynamic `is_dynamic_content()=true`) dirender live setelah `do_shortcode()` di `Document::print_elements()`; yang kebukti cuma bracket mentah nyangkut di output/cache elemen. Karena itu probe cuma nandain `raw_reflect` sebagai **indikasi**; `executed` baru muncul kalau stack target memang nge-`do_shortcode` output widget di teks. Tidak ada gadget file-write/eval di HFE → bukan jalur shell.
+
+### v3.6.1 — fix false-positive verify shell (soft-404 "Halaman ini tidak ada") + kandidat cwd wp-symposium
 
 - **Gejala**: `wp-symposium` (dan modul lain) dilaporin `ACCESS GRANTED` padahal waktu URL shell dibuka di browser yang muncul halaman **"Halaman ini tidak ada / Alamatnya mungkin salah ketik atau halamannya sudah dipindah. Mulai lagi dari sini:"** (halaman 404/soft-404 host).
 - **Akar masalah**: `verify_shell()` lama cuma ngecek body respons mengandung string `BBHX_OK` dari request `GET <shell>?bbhx=echo+BBHX_OK`. Host soft-404 (balas HTTP 200 + halaman error yang mantulin URL asli, mis. di `<link rel="canonical">` / teks URL) jadi ikut memuat `BBHX_OK` → false positive; shell-nya sendiri gak pernah ada.
