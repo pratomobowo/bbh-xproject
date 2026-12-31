@@ -286,11 +286,17 @@ function find_uploads(Http $h, $homeBody) {
 }
 
 function misc_checks(Http $h) {
-    $c = ['xmlrpc' => false, 'wp_json' => false, 'debug_log' => false, 'config_backups' => []];
+    $c = ['xmlrpc' => false, 'wp_json' => false, 'rest_batch' => false, 'debug_log' => false, 'config_backups' => []];
     $x = $h->request($h->u('/xmlrpc.php'));
     $c['xmlrpc'] = ($x['code'] === 200 || $x['code'] === 405 || has($x['body'], 'XML-RPC'));
     $j = $h->request($h->u('/wp-json/'));
     $c['wp_json'] = ($j['code'] === 200);
+    // REST batch endpoint (dipakai wp2shell: POST {"requests":[]} -> 207 {"responses":[]})
+    foreach ([$h->u('/wp-json/batch/v1'), $h->u('/?rest_route=/batch/v1')] as $bu) {
+        $b = $h->request($bu, '{"requests":[]}', null, ['Content-Type: application/json', 'Accept: application/json']);
+        $bj = json_decode((string) $b['body'], true);
+        if (is_array($bj) && isset($bj['responses']) && is_array($bj['responses'])) { $c['rest_batch'] = true; break; }
+    }
     $d = $h->request($h->u('/wp-content/debug.log'));
     $c['debug_log'] = ($d['code'] === 200 && strlen(trim($d['body'])) > 0);
     foreach (['wp-config.php.bak', 'wp-config.bak', 'wp-config.txt', 'wp-config.php~', '.wp-config.php.swp', 'wp-config.php.old', 'wp-config.php.save', 'wp-config.inc'] as $f) {
@@ -305,6 +311,9 @@ function vuln_db() {
     return [
         'core' => [
             ['max' => '4.7.1', 'title' => 'REST API: unauthenticated post/page edit (content injection)', 'cve' => 'CVE-2017-5487', 'type' => 'RCE-ish'],
+            ['min' => '6.8.0', 'max' => '6.8.5', 'title' => 'WP_Query author__not_in SQL injection (lewat parameter REST author_exclude)', 'cve' => 'CVE-2026-60137', 'type' => 'SQLi'],
+            ['min' => '6.9.0', 'max' => '6.9.4', 'title' => 'WP2Shell: REST batch route confusion + SQLi author__not_in -> bikin administrator unauth', 'cve' => 'CVE-2026-63030 + CVE-2026-60137', 'type' => 'SQLi -> RCE'],
+            ['min' => '7.0.0', 'max' => '7.0.1', 'title' => 'WP2Shell: REST batch route confusion + SQLi author__not_in -> bikin administrator unauth', 'cve' => 'CVE-2026-63030 + CVE-2026-60137', 'type' => 'SQLi -> RCE'],
         ],
         'plugins' => [
             ['slug' => 'wp-file-manager',  'max' => '6.8',    'title' => 'elFinder unauthenticated arbitrary file upload',        'cve' => 'CVE-2020-25213', 'type' => 'Upload -> RCE'],
@@ -329,6 +338,7 @@ function vuln_hits(array $plugins, $wpVersion) {
     $hits = [];
     if ($wpVersion) {
         foreach ($db['core'] as $v) {
+            if (isset($v['min']) && version_compare($wpVersion, $v['min'], '<')) continue;
             if (version_compare($wpVersion, $v['max'], '<=')) $hits[] = $v + ['target' => 'core ' . $wpVersion];
         }
     }

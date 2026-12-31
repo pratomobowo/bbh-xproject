@@ -14,7 +14,7 @@
  */
 
 // ------------------------------------------------------------------ globals
-define('BBHX_VERSION', '2.7.0');
+define('BBHX_VERSION', '2.8.0');
 
 $G = [
     'color' => true,
@@ -37,6 +37,7 @@ require __DIR__ . '/lib/mod-tec.php';
 require __DIR__ . '/lib/mod-activitypub.php';
 require __DIR__ . '/lib/mod-gravityforms.php';
 require __DIR__ . '/lib/mod-wprocket.php';
+require __DIR__ . '/lib/mod-wp2shell.php';
 require __DIR__ . '/lib/login.php';
 require __DIR__ . '/lib/acquire.php';
 require __DIR__ . '/lib/commands.php';
