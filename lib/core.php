@@ -31,22 +31,120 @@ function arr($v) {
 }
 function record($k, $v) { global $G; $G['data'][$k] = $v; }
 
-// ------------------------------------------------------------------ output
+// ------------------------------------------------------------------ output (tema: blood & neon)
+/**
+ * Warna tema "blood & neon" (256-color).
+ * r=merah darah, R=crimson gelap, g=hijau toxic, y=belerang, c=cyan neon, w=tulang,
+ * br=abu, B=putih bold, blood=merah gelap, eye=merah menyala, toxic=hijau menyala, bone=tulang terang, ash=debu.
+ */
 function col($s, $c) {
     global $G;
     if (!$G['color']) return (string) $s;
-    $map = ['r' => '31', 'g' => '32', 'y' => '33', 'b' => '34', 'm' => '35', 'c' => '36', 'w' => '37', 'br' => '90', 'B' => '1'];
+    static $map = [
+        'r' => '1;38;5;196', 'R' => '1;38;5;160', 'g' => '1;38;5;46', 'y' => '1;38;5;214',
+        'b' => '38;5;33', 'm' => '38;5;201', 'c' => '1;38;5;51', 'w' => '38;5;231',
+        'br' => '38;5;240', 'B' => '1;97',
+        'blood' => '1;38;5;88', 'eye' => '1;38;5;196', 'toxic' => '1;38;5;82',
+        'bone' => '38;5;255', 'ash' => '38;5;243',
+    ];
     $code = $map[$c] ?? '0';
     return "\033[" . $code . 'm' . $s . "\033[0m";
 }
 function say($tag, $msg, $c = 'w') { global $G; if ($G['json']) return; fwrite(STDOUT, $tag . ' ' . col($msg, $c) . PHP_EOL); }
-function ok($m)   { say(col('[+]', 'g'), $m, 'g'); }
-function info($m) { say(col('[*]', 'c'), $m, 'w'); }
-function warn($m) { say(col('[!]', 'y'), $m, 'y'); }
-function bad($m)  { say(col('[-]', 'r'), $m, 'r'); }
-function dim($m)  { say(col('   .', 'br'), $m, 'br'); }
-function head($m) { global $G; if ($G['json']) return; fwrite(STDOUT, PHP_EOL . col('== ' . $m . ' ==', 'B') . PHP_EOL); }
+function ok($m)   { say(col('  [+]', 'g'), $m, 'toxic'); }
+function info($m) { say(col('  [*]', 'c'), $m, 'bone'); }
+function warn($m) { say(col('  [!]', 'y'), $m, 'y'); }
+function bad($m)  { say(col('  [-]', 'r'), $m, 'r'); }
+function dim($m)  { say(col('    ·', 'ash'), $m, 'br'); }
 function dbg($m)  { global $G; if ($G['debug']) fwrite(STDERR, col('[dbg] ' . $m, 'br') . PHP_EOL); }
+
+/** header seksi: "▓▒░ TITLE ░▒▓ ────────" (string, tanpa newline). */
+function head_text($m) {
+    $t = (string) $m;
+    $plain = '  ▓▒░ ' . $t . ' ░▒▓ ';
+    $pad = max(4, 76 - strlen($plain));
+    return col('  ▓▒░ ', 'R') . col($t, 'r') . col(' ░▒▓ ', 'R') . col(str_repeat('─', $pad), 'blood');
+}
+function head($m) {
+    global $G;
+    if ($G['json']) return;
+    fwrite(STDOUT, PHP_EOL . head_text($m) . PHP_EOL);
+}
+
+/** logo BBHX (ANSI Shadow, tanpa warna). */
+function bbhx_logo_lines() {
+    return [
+        '██████╗ ██████╗ ██╗  ██╗██╗  ██╗',
+        '██╔══██╗██╔══██╗██║  ██║╚██╗██╔╝',
+        '██████╔╝██████╔╝███████║ ╚███╔╝ ',
+        '██╔══██╗██╔══██╗██╔══██║ ██╔██╗ ',
+        '██████╔╝██████╔╝██║  ██║██╔╝ ██╗',
+        '╚═════╝ ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝',
+    ];
+}
+
+/** tengkorak ASCII (segmen [warna, teks]) — mata merah menyala. */
+function bbhx_skull_lines() {
+    return [
+        [['R', '        ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄']],
+        [['R', '      ▄██████████████████████████████████▄']],
+        [['R', '     ██████████████████████████████████████']],
+        [['R', '     ██████  '], ['blood', '▄▄▄▄▄'], ['R', '  ██████  '], ['blood', '▄▄▄▄▄'], ['R', '  ██████']],
+        [['R', '     ██████  '], ['eye', '█████'], ['R', '  ██████  '], ['eye', '█████'], ['R', '  ██████']],
+        [['R', '     ██████  '], ['blood', '▀▀▀▀▀'], ['R', '  ██████  '], ['blood', '▀▀▀▀▀'], ['R', '  ██████']],
+        [['R', '      ████████████████▄▄▄▄████████████████']],
+        [['R', '       ██████████████████████████████████']],
+        [['R', '        ████▀█▀█▀█▀████▀█▀█▀█▀████████']],
+        [['R', '         ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀']],
+    ];
+}
+
+/** banner pembuka. $skull=true buat usage/help (tengkorak + logo), false buat startup (logo doang). */
+function bbhx_banner($skull = false) {
+    global $G;
+    if ($G['json']) return '';
+    $o = PHP_EOL;
+    if ($skull) {
+        foreach (bbhx_skull_lines() as $segs) {
+            $o .= '  ';
+            foreach ($segs as $s) $o .= col($s[1], $s[0]);
+            $o .= PHP_EOL;
+        }
+        $o .= PHP_EOL;
+    }
+    foreach (bbhx_logo_lines() as $i => $l) {
+        $o .= '          ' . col($l, $i === 5 ? 'blood' : 'r') . PHP_EOL;
+    }
+    $o .= '          ' . col('▓▒░ ', 'R') . col('W O R D P R E S S   E X P L O I T   T O O L K I T', 'toxic') . col(' ░▒▓', 'R') . PHP_EOL;
+    $o .= '          ' . col('v' . BBHX_VERSION . ' ', 'y') . col('// no trace. just root.', 'br') . PHP_EOL . PHP_EOL;
+    return $o;
+}
+
+/** kotak alert dobel (string). */
+function bbhx_box_text($title, array $rows = [], $c = 'g') {
+    $inner = 76;
+    $fit = function ($txt) use ($inner) {
+        $txt = (string) $txt;
+        if (strlen($txt) > $inner - 2) $txt = substr($txt, 0, $inner - 6) . '...';
+        return $txt . str_repeat(' ', max(0, $inner - 2 - strlen($txt)));
+    };
+    $out = PHP_EOL . col('  ╔' . str_repeat('═', $inner) . '╗', $c) . PHP_EOL;
+    $tp = '>> ' . strtoupper((string) $title);
+    $out .= col('  ║ ', $c) . col($fit($tp), 'toxic') . col(' ║', $c) . PHP_EOL;
+    $out .= col('  ╟' . str_repeat('─', $inner) . '╢', $c) . PHP_EOL;
+    foreach ($rows as $k => $v) {
+        $txt = is_int($k) ? (string) $v : sprintf('%-8s : %s', $k, $v);
+        $out .= col('  ║ ', $c) . col($fit($txt), 'bone') . col(' ║', $c) . PHP_EOL;
+    }
+    $out .= col('  ╚' . str_repeat('═', $inner) . '╝', $c) . PHP_EOL;
+    return $out;
+}
+/** kotak alert dobel: bbhx_box('ACCESS GRANTED', ['shell' => $url, ...], 'g'|'r'). */
+function bbhx_box($title, array $rows = [], $c = 'g') {
+    global $G;
+    if ($G['json']) return;
+    fwrite(STDOUT, bbhx_box_text($title, $rows, $c));
+}
 
 // ------------------------------------------------------------------ HTTP
 class Http {

@@ -1,6 +1,6 @@
 # bbhx — WordPress Exploit Toolkit
 
-**Versi:** `3.4.0`
+**Versi:** `3.5.0`
 **Bahasa:** PHP 8.1+ (CLI, multi-file: `bbhx.php` + `lib/*.php`)
 **Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command / panel web
@@ -23,7 +23,19 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v3.4.0 (rilis terakhir) — mode FULL AUTO: scan → plan → inject → info → cmd dalam satu perintah
+### v3.5.0 (rilis terakhir) — tampilan tema "blood & neon" (seram ala hacker)
+
+- **Tema output baru** (`lib/core.php`) — semua action ikut kena:
+  - **Banner pembuka**: logo `BBHX` (ANSI Shadow) warna merah darah + tagline `W O R D P R E S S   E X P L O I T   T O O L K I T` hijau toxic, versi + `// no trace. just root.`. Startup juga nampilin baris `» TARGET <url>  » ACTION <action>`.
+  - **Banner usage/`--help`**: tengkorak ASCII (mata merah menyala) + logo + tagline.
+  - **Warna 256-color**: merah darah `r`/`R`, hijau toxic `g`/`toxic`, cyan neon `c`, belerang `y`, tulang `bone`/`w`, abu `ash`/`br`, merah menyala `eye`, hijau `g`/`g` dll. Mapping lama (`r/g/y/b/m/c/w/br/B`) tetap jalan.
+  - **Tag & header**: `[+]` hijau toxic, `[*]` cyan, `[!]` kuning, `[-]` merah, `·` abu; header seksi jadi `▓▒░ TITLE ░▒▓ ──────────` (crimson + garis merah gelap).
+  - **Kotak alert dobel** `bbhx_box()`: `>> ACCESS GRANTED` (hijau) waktu shell dapat (di `auto`/`exploit` dan `shell`: target, shell, method, info) dan `>> ACCESS DENIED` (merah) waktu `auto` gagal total (result + tip).
+  - **Aman buat script**: `--json` tetap bersih tanpa ANSI/banner (stdout cuma JSON valid); `--no-color` / `NO_COLOR` bikin semua plain text (tanpa escape), banner & kotak tetap kebaca.
+- **Selftest** 47 cek hijau (+1 cek `tema output`: banner skull+logo, `col()` 256 on/off, `bbhx_box_text` ACCESS GRANTED/DENIED, `head_text` ▓▒░).
+- **Tes lab Linux** (WSL, WP 7.2 SQLite, locateandfilter 1.7.1): `auto --auto-cmd "id -un"` → banner + `▓▒░` header + kotak `>> ACCESS GRANTED` (target/shell/method/info) + cmd `root` + `AUTO SELESAI`; `--json` → JSON valid `tool.version 3.5.0`, tanpa ANSI; `--skip locateandfilter` → kotak `>> ACCESS DENIED` + `auto gagal`, exit 1; `--help --no-color` → tengkorak + logo + bantuan plain.
+
+### v3.4.0 — mode FULL AUTO: scan → plan → inject → info → cmd dalam satu perintah
 
 - **Action baru `auto`** (`lib/auto.php`, alias `exploit` sekarang = `auto`; `php bbhx.php -u <url> auto`) — satu perintah jalanin seluruh rantai tanpa milih modul manual:
   1. **scan** — `cmd_scan()` (recon lengkap: WP, plugin + versi, theme, user, uploads, checks, hit `vuln_db()`).
@@ -176,7 +188,7 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
   | File | Isi |
   |---|---|
   | `bbhx.php` | entry: globals + `require lib/*.php` + parse args + dispatch |
-  | `lib/core.php` | helper, output berwarna, class `Http`, state/verify, page helper (`bbhx_fetch_page`, `bbhx_page_urls`) |
+  | `lib/core.php` | helper, tema output blood & neon (banner skull+logo, kotak alert `bbhx_box`, `col()` 256-color, `head_text`), class `Http`, state/verify, page helper (`bbhx_fetch_page`, `bbhx_page_urls`) |
   | `lib/shell.php` | payload webshell + builder zip (plugin/revslider) + editor snippet |
   | `lib/recon.php` | recon WP (plugin/theme/user/uploads) + `vuln_db` + `vuln_hits` + probe |
   | `lib/auth.php` | brute login (xmlrpc multicall / wp-login) + `wp_login` |
@@ -391,7 +403,7 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 | `upgrade` | Upgrade shell lama di target (v1/v2/v3 → v4, atau `--force` tulis ulang v4 + kunci panel baru); fallback file baru kalau in-place gagal. |
 | `auto` | **FULL AUTO**: `scan` → `plan` (vektor dari `vuln_db` + plugin) → `inject` (semua modul unauth / admin / reset / login + auto-inject `ics-calendar`) → `info` → `cmd` (`whoami` / `--auto-cmd`) → laporan tahap. Opsi: `--only a,b`, `--skip a,b`, `--dry-run`, `--auto-cmd CMD`. |
 | `exploit` | Alias dari `auto` (scan + inject sekaligus). |
-| `selftest` | Tes internal tool (gak butuh `-u`): version compare, parser multicall, lint shell & snippet, builder shell v4 (kunci + bypass + aksi WP + runtime 403/HTML/wpconfig), generator zip, sinkronisasi DB, plan auto. |
+| `selftest` | Tes internal tool (gak butuh `-u`): version compare, parser multicall, lint shell & snippet, builder shell v4 (kunci + bypass + aksi WP + runtime 403/HTML/wpconfig), generator zip, sinkronisasi DB, plan auto, tema output. |
 
 ---
 
@@ -821,7 +833,7 @@ Bukan lab — target beneran yang lo punya (nggak diubah apa-apa, cuma baca + su
 
 ```json
 {
-  "tool": { "name": "bbhx", "version": "3.4.0" },
+  "tool": { "name": "bbhx", "version": "3.5.0" },
   "target": "http://127.0.0.1:8080",
   "shell": {
     "url": "http://127.0.0.1:8080/wp-content/uploads/elementor/forms/6b35102e27264.php",
@@ -1008,7 +1020,7 @@ Sejak **v2.5.0** koden di-split (sebelumnya monolith `bbhx.php` ~2567 baris):
 bbhx/
 ├─ bbhx.php            # entry: globals + require lib/*.php + parse args + dispatch (~180 baris)
 ├─ lib/
-│  ├─ core.php         # helper, output berwarna, class Http, state/verify, page helper
+│  ├─ core.php         # helper, tema output blood & neon (banner skull, kotak alert, col 256), class Http, state/verify, page helper
 │  ├─ shell.php        # payload bbhx shell v4 (exec+pcntl/ffi/com/ld_preload, file manager, DB/dump, PHP eval, aksi WP lengkap, panel ber-kunci + tab WordPress) + shell_key/shell_stamp + shell_ldpreload_b64 + shell_url_action + builder zip + editor snippet
 │  ├─ shell-ldpreload.c    # sumber .so LD_PRELOAD (constructor fork+execl /bin/sh -c BBHX_CMD, output ke BBHX_OUT)
 │  ├─ shell-ldpreload.b64  # blob .so (gzip+base64, di-embed ke payload lewat placeholder __BBHX_LDP__)

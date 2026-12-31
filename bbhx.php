@@ -4,7 +4,9 @@
  *  =====================================
  *  Konsep: recon WordPress -> cari vuln -> masuk (brute / auth / vuln) -> bbhx (webshell)
  *
- *  Actions : scan | vuln | enum | brute | shell | cmd | panel | info | ls | pull | push | sql | dump | wpadmin | wpusers | wpuserdel | wpplugins | wpplugin | wpthemes | wpposts | wppost | wpconfig | wpcli | upgrade | exploit | selftest
+ *  Actions : scan | vuln | enum | brute | shell | cmd | panel | info | ls | pull | push | sql | dump | wpadmin | wpusers | wpuserdel | wpplugins | wpplugin | wpthemes | wpposts | wppost | wpconfig | wpcli | upgrade | ics | auto | exploit | selftest
+ *
+ *  Tema   : blood & neon (banner skull+logo, kotak ACCESS GRANTED/DENIED, ANSI 256-color; matiin pakai --no-color)
  *
  *  Contoh:
  *    php bbhx.php -u http://site.com
@@ -15,7 +17,7 @@
  */
 
 // ------------------------------------------------------------------ globals
-define('BBHX_VERSION', '3.4.0');
+define('BBHX_VERSION', '3.5.0');
 
 $G = [
     'color' => true,
@@ -48,7 +50,8 @@ require __DIR__ . '/lib/commands.php';
 
 // ------------------------------------------------------------------ args & main
 function usage() {
-    $t = "\n  bbhx v" . BBHX_VERSION . " — WordPress Exploit Toolkit (konsep: bbhx)\n" . <<<TXT
+    fwrite(STDOUT, bbhx_banner(true));
+    $t = "  bbhx v" . BBHX_VERSION . " — WordPress Exploit Toolkit (konsep: bbhx)\n" . <<<TXT
 
   Pemakaian:
     php bbhx.php -u <url> [action] [options]
@@ -267,7 +270,12 @@ $url .= $opts['path'];
 $h = new Http($url, $opts['timeout'], $opts['ua']);
 $action = $opts['action'] ?: 'scan';
 
-if (!$G['json']) fwrite(STDOUT, col("  bbhx v" . BBHX_VERSION . " :: WordPress Exploit Toolkit\n", 'br') . PHP_EOL);
+if (!$G['json']) {
+    fwrite(STDOUT, bbhx_banner(false));
+    if ($action !== 'selftest') {
+        fwrite(STDOUT, col('  » ', 'R') . col('TARGET ', 'ash') . col($url, 'toxic') . col('  » ', 'R') . col('ACTION ', 'ash') . col($action, 'r') . PHP_EOL);
+    }
+}
 record('tool', ['name' => 'bbhx', 'version' => BBHX_VERSION]);
 
 try {

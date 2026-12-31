@@ -245,10 +245,15 @@ function cmd_auto(Http $h, array $opts) {
 
     if ($shell) {
         head('SHELL OK');
-        ok($shell['url'] . '  [' . $shell['type'] . ']');
         $si = shell_quick_info($h, $shell['url']);
+        bbhx_box('ACCESS GRANTED', [
+            'target' => $h->base,
+            'shell'  => $shell['url'],
+            'method' => $shell['type'],
+            'info'   => $si ? shell_info_line($si) : 'n/a',
+        ], 'g');
+        ok($shell['url'] . '  [' . $shell['type'] . ']');
         if ($si) {
-            say(col('   info : ', 'br'), shell_info_line($si), 'w');
             record('shell_info', $si);
             $stages[] = ['stage' => 'info', 'status' => 'ok', 'detail' => shell_info_line($si)];
         } else {
@@ -286,7 +291,11 @@ function cmd_auto(Http $h, array $opts) {
     if ($okAny) {
         ok('auto selesai: ' . ($shell ? 'shell siap di ' . $shell['url'] : 'info-inject OK') . ($ics && $ics['status'] === 'ok' ? ' + ics args injection OK' : ''));
     } else {
-        bad('auto gagal: tidak ada shell / inject yang berhasil (' . $secs . ' dtk)');
+        bbhx_box('ACCESS DENIED', [
+            'result' => 'tidak ada shell / inject yang berhasil (' . $secs . ' dtk)',
+            'tip'    => 'cek kredensial (-U/-P), lihat --dry-run, atau --only <slug>',
+        ], 'r');
+        bad('auto gagal (' . $secs . ' dtk): tidak ada shell / inject yang berhasil');
         dim('coba: cek kredensial (-U/-P), lihat --dry-run untuk plan, atau --only <slug> buat vektor tertentu');
         exit(1);
     }
