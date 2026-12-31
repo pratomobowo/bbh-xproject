@@ -45,7 +45,7 @@ function probe_plugin_slugs() {
         'wp-file-manager', 'simple-file-list', 'theme-file-manager', 'file-manager',
         'revslider', 'woocommerce', 'elementor', 'elementor-pro', 'pro-elements',
         'forminator', 'ninja-forms', 'ninja-forms-uploads', 'acf', 'acf-extended',
-        'the-events-calendar', 'activitypub', 'gravityforms', 'wp-rocket',
+        'the-events-calendar', 'activitypub', 'gravityforms', 'wp-rocket', 'locateandfilter',
         'contact-form-7', 'wordpress-seo',
         'wp-symposium', 'akismet', 'hello-dolly', 'classic-editor',
         'wp-fastest-cache', 'litespeed-cache', 'wordfence', 'updraftplus', 'jetpack',
@@ -69,6 +69,7 @@ function probe_plugin_statics($slug) {
         'activitypub'      => ['readme.txt'],
         'gravityforms'     => ['change_log.txt'],   // premium: gak ada readme.txt; versi di change_log.txt
         'wp-rocket'        => ['readme.txt'],
+        'locateandfilter'  => ['readme.txt', 'README.txt'],
     ];
     return $map[$slug] ?? [];
 }
@@ -89,6 +90,7 @@ function probe_plugin_files($slug) {
         'activitypub'        => ['activitypub.php'],
         'gravityforms'       => ['gravityforms.php'],
         'wp-rocket'          => ['wp-rocket.php'],
+        'locateandfilter'    => ['locateandfilter.php'],
     ];
     return $map[$slug] ?? [];
 }
@@ -121,6 +123,16 @@ function enum_plugins(Http $h, $homeBody) {
             && preg_match('/(?:^|\n)\s*=\s*([0-9][0-9.]*)\s*\(/', $cm[1], $vm)) {
             // Stable tag di readme Forminator bisa basi (1.56.0 padahal isi 1.56.1) -> changelog teratas lebih akurat
             $version = $vm[1];
+        }
+        if ($s === 'locateandfilter') {
+            // readme.txt di zip aslinya huruf besar (README.txt) -> di Linux (case-sensitive) 404
+            if (!$readme) {
+                $lafr = $h->request($h->u('/wp-content/plugins/locateandfilter/README.txt'));
+                if ($lafr['code'] === 200 && !preg_match('/<html/i', substr($lafr['body'], 0, 300))) {
+                    $readme = true;
+                    if (preg_match('/^\s*Stable tag:\s*([0-9][^\r\n]*)/mi', $lafr['body'], $lmm)) $version = trim($lmm[1]);
+                }
+            }
         }
         if ($s === 'gravityforms' && $version === null) {
             // Gravity Forms (premium): readme.txt gak ada; versi = heading pertama change_log.txt ("### 3.2.2 | 2026-11-05")
@@ -329,6 +341,7 @@ function vuln_db() {
             ['slug' => 'activitypub', 'max' => '9.4.3', 'title' => 'ActivityPub: komentar block activitypub/emoji -> remote media cache nyimpan file .php (Content-Disposition + nama 256 char bikin rename .webp gagal) unauth', 'cve' => 'CVE-2026-131965', 'type' => 'Comment -> Upload/RCE'],
             ['slug' => 'gravityforms', 'max' => '3.2.1', 'title' => 'Gravity Forms: submit form/multifile unauth nulis file (polyglot image+PHP) ke uploads/gravity_forms/<form>-<wp_hash>/tmp+<y>/<m> dgn nama asli; >= 3.2.2 gate wp_check_filetype (mimes WP) bikin .php cuma lolos kalau site nambah upload_mimes', 'cve' => 'CVE-2026-19513', 'type' => 'Upload -> File write/RCE-ish'],
             ['slug' => 'wp-rocket', 'max' => '3.24.1', 'title' => 'WP Rocket: beacon rocket_beacon (nopriv) simpan preload_fonts URL attacker -> Host Fonts Locally download CSS/font attacker -> nulis file ngikut path+ekstensi URL apa adanya (.php) = RCE unauth', 'cve' => 'CVE-2026-125812', 'type' => 'Beacon -> RCE'],
+            ['slug' => 'locateandfilter', 'max' => '1.7.1', 'title' => 'LocateAndFilter: nonce check preview partial + getMarkers dikomentari -> marker PHP ketulis ke cache-preview.json lalu di-include get_local_file_contents() = RCE unauth (Linux)', 'cve' => 'CVE-2026-116625', 'type' => 'Cache include -> RCE'],
         ],
     ];
 }
