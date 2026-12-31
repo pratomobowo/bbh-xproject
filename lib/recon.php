@@ -86,6 +86,7 @@ function probe_plugin_files($slug) {
         'ninja-forms-uploads' => ['file-uploads.php'],
         'acf-extended'       => ['acf-extended.php'],
         'the-events-calendar' => ['the-events-calendar.php'],
+        'activitypub'        => ['activitypub.php'],
     ];
     return $map[$slug] ?? [];
 }
@@ -295,6 +296,7 @@ function vuln_db() {
             ['slug' => 'ninja-forms-uploads', 'max' => '3.3.26', 'title' => 'Ninja Forms File Uploads: POST temp-name (image_jpg) dipakai mentah -> traversal/ekstensi bypass unauth', 'cve' => 'CVE-2026-0740', 'type' => 'Upload -> RCE'],
             ['slug' => 'acf-extended',     'max' => '0.9.1.1', 'title' => 'ACF Extended: form[render] callable -> call_user_func_array(wp_insert_user) = bikin admin unauth', 'cve' => 'CVE-2025-13486', 'type' => 'Auth Bypass -> RCE'],
             ['slug' => 'the-events-calendar', 'max' => '6.17.3', 'title' => 'The Events Calendar: komentar wp:legacy-widget -> gadget Lazy_Post_Collection (array_map callback) / callable "classes" -> wp_update_user reset admin unauth', 'cve' => 'CVE-2026-78006', 'type' => 'Comment -> Admin/RCE'],
+            ['slug' => 'activitypub', 'max' => '9.4.3', 'title' => 'ActivityPub: komentar block activitypub/emoji -> remote media cache nyimpan file .php (Content-Disposition + nama 256 char bikin rename .webp gagal) unauth', 'cve' => 'CVE-2026-131965', 'type' => 'Comment -> Upload/RCE'],
         ],
     ];
 }
