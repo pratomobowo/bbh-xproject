@@ -1,6 +1,6 @@
 # bbhx — WordPress Exploit Toolkit
 
-**Versi:** `3.3.0`
+**Versi:** `3.4.0`
 **Bahasa:** PHP 8.1+ (CLI, multi-file: `bbhx.php` + `lib/*.php`)
 **Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command / panel web
@@ -23,7 +23,20 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v3.3.0 (rilis terakhir) — modul ICS Calendar (≤ 12.3.2): unauth AJAX args injection, feed/SSRF & opsi
+### v3.4.0 (rilis terakhir) — mode FULL AUTO: scan → plan → inject → info → cmd dalam satu perintah
+
+- **Action baru `auto`** (`lib/auto.php`, alias `exploit` sekarang = `auto`; `php bbhx.php -u <url> auto`) — satu perintah jalanin seluruh rantai tanpa milih modul manual:
+  1. **scan** — `cmd_scan()` (recon lengkap: WP, plugin + versi, theme, user, uploads, checks, hit `vuln_db()`).
+  2. **plan** — `auto_plan()` nyusun vektor dari `vuln_hits()` + plugin terdeteksi: `slug`, versi, CVE, jenis (`shell` / `admin` / `reset` / `info`), metode, status aktif/skip + catatan (mis. versi tidak diketahui). Tampil sebagai daftar `AUTO PLAN (N vektor)`.
+  3. **inject** — `acquire_shell()` (semua modul unauth → core `wp2shell` → admin baru/reset `acf-extended`/`the-events-calendar` → login + upload/editor) **plus** auto-inject non-shell `ics-calendar` (args injection via `data-args`, pakai fungsi yang sama dengan action `ics`; `--page`/`--args-key`/`--view`/`--ics-url` berlaku) kalau plugin terdeteksi. `acquire_shell()` sekarang menghormati `--only`/`--skip` (slug plugin, alias `core` ↔ `wp2shell`, `elfinder` ↔ `wp-file-manager`).
+  4. **info** — `shell_quick_info()` (PHP/user/WP/SAPI/shell v + engine).
+  5. **cmd** — otomatis jalanin `whoami` (atau `--auto-cmd "CMD"`) lewat shell; output ditampilin + masuk record `auto_cmd`.
+  6. **laporan** — `AUTO SELESAI (X dtk)` berisi ringkasan tiap tahap (`ok` / `fail` / `skip`), URL shell + panel + hint upgrade, plus JSON `auto` (`stages`, `secs`, `shell`, `ics_inject`).
+- **Opsi baru**: `--only a,b` (cuma vektor slug ini), `--skip a,b` (lewati slug ini), `--dry-run` (scan + plan doang, gak ada request inject), `--auto-cmd CMD` (command pasca-shell; default `whoami`). Kalau `--only` cuma berisi vektor non-shell (mis. `ics-calendar`), tahap inject shell dilewati dan exit 0 asal info-inject OK. Gagal total (gak ada shell & gak ada info-inject) → exit 1 jujur.
+- **Selftest** 46 cek hijau (+1 cek `auto plan`: vektor dari `vuln_db` untuk locateandfilter/ics-calendar/wp-file-manager, filter `--only`/`--skip`, `auto_list_opt`, alias `core` ↔ `wp2shell`, `auto_has_shell_vector` info-only vs shell vs kredensial).
+- **Tes lab Linux** (WSL Ubuntu 24.04, PHP 8.3.6, WP 7.2 SQLite, `locateandfilter 1.7.1` + `ics-calendar 12.3.2` aktif, page 7 shortcode ICS): `auto --dry-run` → scan + `AUTO PLAN (1 vektor) locateandfilter` lalu berhenti; `auto --auto-cmd "id -un; uname -s; pwd"` → scan → plan → `AUTO INJECT` (locateandfilter) → `SHELL OK` `wp-content/uploads/bbhx.php` → `info : PHP 8.3.6 | root | WP 7.2 | cli-server | shell v4 (shell_exec)` → cmd `root` / `Linux` / `.../uploads` → `AUTO SELESAI (1.2 dtk)`; `--json` → JSON valid (`tool.version 3.4.0`, `auto.stages` 4 tahap, `auto_plan`, `shell`, `auto_cmd`); `--only ics-calendar --page "/?page_id=7"` → skip shell, `ics_inject ok` title `BBHX-ICS-…`, exit 0; full auto dengan ICS → shell + `ics_inject ok` + info + `whoami` → `root`; negatif: `--skip locateandfilter` → `inject skip`, `auto gagal`, exit 1; `--only ics-calendar` tanpa halaman kalender → `ics_inject fail data-args key tidak ketemu`, exit 1. **Belum dites**: auto di target dengan plugin butuh payload server (activitypub/wp-rocket), `--only wp2shell` live, auto via kredensial login-only, `--auto-cmd` multi-baris.
+
+### v3.3.0 — modul ICS Calendar (≤ 12.3.2): unauth AJAX args injection, feed/SSRF & opsi
 
 - **Asal temuan**: patch-diff rilis keamanan **ICS Calendar 12.3.2 → 12.4.0** (wp.org, 2026-12-31, changelog "Security improvements: Refactored `r34ics_ajax()` with additional data security and validation logic…"); **belum ada CVE publik**.
 - **Modul baru `ics-calendar`** (`lib/mod-icscalendar.php`, prefix `ics_`; **bukan jalur shell** — action CLI `ics`):
@@ -320,13 +333,23 @@ php bbhx.php -u <url-target> [action] [options]
 - Tanpa `http://` / `https://`, URL otomatis dikasih `http://`.
 - `-u` wajib kecuali `selftest` / `--help`.
 
-Alur paling umum:
+Alur paling umum (full auto — scan sampai inject + command):
 
 ```bash
-# 1) Recon + cek vuln
+# 0) Satu perintah: scan -> plan -> inject (shell/admin/info) -> info -> whoami
+php bbhx.php -u http://127.0.0.1:8080 auto
+
+# 0a) Lihat rencana vektor dulu tanpa inject
+php bbhx.php -u http://127.0.0.1:8080 auto --dry-run
+
+# 0b) Batasi / lewati vektor tertentu, atau command pasca-shell
+php bbhx.php -u http://127.0.0.1:8080 auto --only locateandfilter --auto-cmd "id"
+php bbhx.php -u http://127.0.0.1:8080 auto --skip gravityforms,wp-rocket
+
+# 1) Recon + cek vuln (manual)
 php bbhx.php -u http://127.0.0.1:8080 scan
 
-# 2a) Langsung cari shell TANPA kredensial (kalau ada plugin rentan)
+# 2a) Langsung cari shell TANPA kredensial (alias auto)
 php bbhx.php -u http://127.0.0.1:8080 exploit
 
 # 2b) Atau pakai kredensial yang udah lo punya
@@ -366,8 +389,9 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 | `wpconfig` | Lihat/ubah define `wp-config.php` lewat shell v4: tanpa opsi = tampil; `--set NAMA=NILAI` (backup `.bbhx-bak` sekali); `--restore` (balikin dari backup). |
 | `wpcli` | Jalanin WP-CLI di target lewat shell v4: `--cmd "plugin list"`. |
 | `upgrade` | Upgrade shell lama di target (v1/v2/v3 → v4, atau `--force` tulis ulang v4 + kunci panel baru); fallback file baru kalau in-place gagal. |
-| `exploit` | `scan` + `shell` sekaligus. |
-| `selftest` | Tes internal tool (gak butuh `-u`): version compare, parser multicall, lint shell & snippet, builder shell v4 (kunci + bypass + aksi WP + runtime 403/HTML/wpconfig), generator zip, sinkronisasi DB. |
+| `auto` | **FULL AUTO**: `scan` → `plan` (vektor dari `vuln_db` + plugin) → `inject` (semua modul unauth / admin / reset / login + auto-inject `ics-calendar`) → `info` → `cmd` (`whoami` / `--auto-cmd`) → laporan tahap. Opsi: `--only a,b`, `--skip a,b`, `--dry-run`, `--auto-cmd CMD`. |
+| `exploit` | Alias dari `auto` (scan + inject sekaligus). |
+| `selftest` | Tes internal tool (gak butuh `-u`): version compare, parser multicall, lint shell & snippet, builder shell v4 (kunci + bypass + aksi WP + runtime 403/HTML/wpconfig), generator zip, sinkronisasi DB, plan auto. |
 
 ---
 
@@ -389,6 +413,10 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 | `--tables a,b` | Subset tabel buat action `dump` (default: semua tabel). |
 | `--key KEY` | Kunci panel shell v3/v4 (`k`) kalau gak ada di state (mis. pakai `--shell-url` tanpa state). |
 | `--force` | Action `upgrade`: tulis ulang walau sudah v4 (kunci panel baru). |
+| `--only a,b` | Action `auto`/`exploit`: cuma coba vektor slug ini (mis. `locateandfilter,ics-calendar`, `wp2shell`/`core`). |
+| `--skip a,b` | Action `auto`/`exploit`: lewati vektor slug ini (mis. `gravityforms,wp-rocket`). |
+| `--dry-run` | Action `auto`/`exploit`: scan + plan doang, gak kirim request inject. |
+| `--auto-cmd CMD` | Action `auto`/`exploit`: command yang dijalanin otomatis setelah shell dapat (default `whoami`). |
 | `--wp-user LOGIN` | Action `wpadmin`/`wpuserdel`: login user. |
 | `--wp-pass PASS` | Action `wpadmin`: password (default acak 16 hex). |
 | `--wp-email EMAIL` | Action `wpadmin`: email (default `<login>@<host>.local`). |
@@ -787,13 +815,13 @@ Bukan lab — target beneran yang lo punya (nggak diubah apa-apa, cuma baca + su
 ## Output JSON (`--json`)
 
 - Stdout cuma JSON valid; pesan debug (`--debug`) ke stderr.
-- Key tergantung action, mis. `scan` → `tool`, `target`, `wp`, `plugins`, `themes`, `users`, `uploads`, `checks`, `vulns`, `wp_file_manager`; `shell` → `target`, `shell`, `pe_upload`, `activitypub` (kalau jalur ActivityPub kepakai: `payload`, `port`, `rung`, `shell`, `comments`, `cached`), `gravityforms` / `wprocket` / `wp2shell` (kalau modulnya kepakai — `gravityforms`: `form`, `mode`, `name`, `shell` / `landed`; `wprocket`: `beacon_url`, `css`, `font`, `server`, `shell`, `executed`; `wp2shell`: `endpoint`, `prefix`, `admin_id`, `oembed_ids`, `user`, `admin_url`); `cmd` → `cmd`; `panel` → `panel` (`url`, `ok`); `info` → `shell_info`; `ls` → `ls` (`dir`, `parent`, `items`); `pull` → `pull` (`remote`, `local`, `bytes`); `push` → `push` (`local`, `remote`, `bytes`); `sql` → `sql` (`query`, `result`); `dump` → `dump` (`local`, `bytes`, `tables`); `wpadmin` → `wpadmin` (`id`, `user_login`, `user_pass`, `user_email`, `roles`, `url`); `wpusers` → `wpusers` (`count`, `items`); `wpuserdel` → `wpuserdel` (`id`, `login`, `reassign`); `wpplugins` → `wpplugins` (`count`, `items`); `wpplugin` → `wpplugin` (`op`, `plugin`/`dir`, `active`, `files`, ...); `wpthemes` → `wpthemes` (`current`, `count`, `items`); `wpposts` → `wpposts` (`count`, `items`); `wppost` → `wppost` (`id`, `url`/`force`, ...); `wpconfig` → `wpconfig` (`path`, `writable`, `backup`, `defines` / `key`, `action` / `restored_from`); `wpcli` → `wpcli` (`args`, `cmd`, `output`); `upgrade` → `upgrade` (`url`, `from`, `to`, `changed`, `in_place` / `old_url`); `ics` → `ics_version`, `ics_inject` (`key`, `marker`, `inject`), `ics_overwrite` (`key`, `print_button`); `panel` juga `key_required`; `shell` / `exploit` → `shell_info` juga kalau shell v2/v3/v4 (info singkat dari `?bbhx=info`; `shell` array dapat tambahan `key` + `sv`).
+- Key tergantung action, mis. `scan` → `tool`, `target`, `wp`, `plugins`, `themes`, `users`, `uploads`, `checks`, `vulns`, `wp_file_manager`; `shell` → `target`, `shell`, `pe_upload`, `activitypub` (kalau jalur ActivityPub kepakai: `payload`, `port`, `rung`, `shell`, `comments`, `cached`), `gravityforms` / `wprocket` / `wp2shell` (kalau modulnya kepakai — `gravityforms`: `form`, `mode`, `name`, `shell` / `landed`; `wprocket`: `beacon_url`, `css`, `font`, `server`, `shell`, `executed`; `wp2shell`: `endpoint`, `prefix`, `admin_id`, `oembed_ids`, `user`, `admin_url`); `cmd` → `cmd`; `panel` → `panel` (`url`, `ok`); `info` → `shell_info`; `ls` → `ls` (`dir`, `parent`, `items`); `pull` → `pull` (`remote`, `local`, `bytes`); `push` → `push` (`local`, `remote`, `bytes`); `sql` → `sql` (`query`, `result`); `dump` → `dump` (`local`, `bytes`, `tables`); `wpadmin` → `wpadmin` (`id`, `user_login`, `user_pass`, `user_email`, `roles`, `url`); `wpusers` → `wpusers` (`count`, `items`); `wpuserdel` → `wpuserdel` (`id`, `login`, `reassign`); `wpplugins` → `wpplugins` (`count`, `items`); `wpplugin` → `wpplugin` (`op`, `plugin`/`dir`, `active`, `files`, ...); `wpthemes` → `wpthemes` (`current`, `count`, `items`); `wpposts` → `wpposts` (`count`, `items`); `wppost` → `wppost` (`id`, `url`/`force`, ...); `wpconfig` → `wpconfig` (`path`, `writable`, `backup`, `defines` / `key`, `action` / `restored_from`); `wpcli` → `wpcli` (`args`, `cmd`, `output`); `upgrade` → `upgrade` (`url`, `from`, `to`, `changed`, `in_place` / `old_url`); `ics` → `ics_version`, `ics_inject` (`key`, `marker`, `inject`), `ics_overwrite` (`key`, `print_button`); `auto`/`exploit` → `wp_version`, `auto_plan` (daftar vektor: `slug`, `version`, `cve`, `kind`, `method`, `enabled`), `auto` (`stages` [{`stage`, `status`, `detail`}], `secs`, `shell`, `ics_inject`, `dry_run` kalau `--dry-run`), `auto_cmd` (`cmd`, `code`, `output`), `ics_inject` (kalau plugin ICS terdeteksi/dipaksa); `panel` juga `key_required`; `shell` / `exploit` → `shell_info` juga kalau shell v2/v3/v4 (info singkat dari `?bbhx=info`; `shell` array dapat tambahan `key` + `sv`).
 - `pe_upload` cuma muncul kalau jalur Elementor Forms kepakai: `{ "ext": "php", "status": "shell" | "found-noexec", "url": "...", "probes": 8790, "secs": 7.9 }`.
 - Contoh:
 
 ```json
 {
-  "tool": { "name": "bbhx", "version": "3.3.0" },
+  "tool": { "name": "bbhx", "version": "3.4.0" },
   "target": "http://127.0.0.1:8080",
   "shell": {
     "url": "http://127.0.0.1:8080/wp-content/uploads/elementor/forms/6b35102e27264.php",
@@ -995,10 +1023,11 @@ bbhx/
 │  ├─ mod-wprocket.php # modul unauth: WP Rocket (CVE-2026-125812) beacon font + payload server TLS
 │  ├─ mod-locateandfilter.php # modul unauth: LocateAndFilter (CVE-2026-116625) cache-preview.json include -> tulis shell (Linux)
 │  ├─ mod-icscalendar.php # modul info/exploit unauth: ICS Calendar <= 12.3.2 AJAX args injection + opsi (bukan shell)
+│  ├─ auto.php         # orkestrasi FULL AUTO: cmd_auto (scan -> plan -> inject -> info -> cmd), auto_plan, filter --only/--skip
 │  ├─ mod-wp2shell.php # modul core unauth: WP2Shell (CVE-2026-63030 + CVE-2026-60137) REST batch desync + SQLi -> admin baru
 │  ├─ login.php        # strategi pasca-login: REST media, plugin zip, theme/plugin editor
 │  ├─ acquire.php      # orchestrator acquire_shell()
-│  └─ commands.php     # action CLI: scan/vuln/enum/brute/shell/cmd/panel/info/ls/pull/push/sql/dump/wpadmin/wpusers/wpuserdel/wpplugins/wpplugin/wpthemes/wpposts/wppost/wpconfig/wpcli/upgrade/ics/exploit/selftest
+│  └─ commands.php     # action CLI: scan/vuln/enum/brute/shell/cmd/panel/info/ls/pull/push/sql/dump/wpadmin/wpusers/wpuserdel/wpplugins/wpplugin/wpthemes/wpposts/wppost/wpconfig/wpcli/upgrade/ics/auto/exploit/selftest
 └─ README.md           # dokumentasi ini
 ```
 
