@@ -15,7 +15,7 @@
  */
 
 // ------------------------------------------------------------------ globals
-define('BBHX_VERSION', '3.2.0');
+define('BBHX_VERSION', '3.3.0');
 
 $G = [
     'color' => true,
@@ -39,6 +39,7 @@ require __DIR__ . '/lib/mod-activitypub.php';
 require __DIR__ . '/lib/mod-gravityforms.php';
 require __DIR__ . '/lib/mod-wprocket.php';
 require __DIR__ . '/lib/mod-locateandfilter.php';
+require __DIR__ . '/lib/mod-icscalendar.php';
 require __DIR__ . '/lib/mod-wp2shell.php';
 require __DIR__ . '/lib/login.php';
 require __DIR__ . '/lib/acquire.php';
@@ -76,6 +77,8 @@ function usage() {
     wpconfig  Lihat/ubah define wp-config.php      [--set NAMA=NILAI] [--restore]
     wpcli     Jalankan WP-CLI di target            --cmd "plugin list"
     upgrade   Upgrade shell lama di target jadi shell v4 (kunci baru)
+    ics       ICS Calendar <= 12.3.2 unauth AJAX args injection (SSRF/feed + opsi)
+              [--page PATH] [--args-key HEX] [--view V] [--title T] [--ics-url URL] [--overwrite]
     exploit   scan + shell sekaligus (auto)
     selftest  Tes internal tool
 
@@ -122,6 +125,11 @@ function usage() {
                           port 8080/80 — target harus bisa nge-reach mesin bbhx)
         --wpr-url URL     payload server TLS manual buat modul WP Rocket (default: server bbhx sendiri,
                           port 443/8080/80 + cert self-signed — target harus bisa nge-reach mesin bbhx)
+        --page PATH       action ics: halaman berisi kalender (default /)
+        --args-key HEX    action ics: paksa data-args key (default: auto dari HTML halaman)
+        --view V          action ics: view calendar yang di-inject (default month)
+        --ics-url URL     action ics: feed ICS external yang di-inject sbg url (SSRF/konten)
+        --overwrite       action ics: demo timpa opsi r34ics_ajax_args_<args-key> (print+ajax_key)
         --json            output JSON
         --no-color        tanpa warna
         --debug           log debug
@@ -163,10 +171,11 @@ function parse_args(array $argv) {
         'json' => false, 'color' => true, 'debug' => false, 'help' => false,
         'pe_max' => 150000, 'pe_conc' => 40, 'pe_time' => 180, 'pe_alt' => false,
         'ap_url' => null, 'wpr_url' => null,
+        'args_key' => null, 'ics_url' => null, 'ics_overwrite' => false, 'page' => null, 'view' => null,
     ];
     $actions = ['scan', 'vuln', 'enum', 'brute', 'shell', 'cmd', 'panel', 'info', 'ls', 'pull', 'push', 'sql', 'dump',
         'wpadmin', 'wpusers', 'wpuserdel', 'wpplugins', 'wpplugin', 'wpthemes', 'wpposts', 'wppost', 'wpconfig', 'wpcli',
-        'upgrade', 'exploit', 'selftest'];
+        'upgrade', 'ics', 'exploit', 'selftest'];
     $i = 1; $n = count($argv);
     while ($i < $n) {
         $a = $argv[$i];
@@ -211,6 +220,11 @@ function parse_args(array $argv) {
         elseif ($a === '--pe-alt') { $opts['pe_alt'] = true; }
         elseif ($a === '--ap-url') { $opts['ap_url'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--wpr-url') { $opts['wpr_url'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--page') { $opts['page'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--args-key') { $opts['args_key'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--view') { $opts['view'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--ics-url') { $opts['ics_url'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--overwrite') { $opts['ics_overwrite'] = true; }
         elseif ($a === '--json') { $opts['json'] = true; }
         elseif ($a === '--no-color') { $opts['color'] = false; }
         elseif ($a === '--debug') { $opts['debug'] = true; }
@@ -267,6 +281,7 @@ try {
         case 'wpconfig': cmd_wpconfig($h, $opts); break;
         case 'wpcli':    cmd_wpcli($h, $opts); break;
         case 'upgrade':  cmd_upgrade($h, $opts); break;
+        case 'ics':      cmd_ics($h, $opts); break;
         case 'exploit':  cmd_exploit($h, $opts); break;
         case 'selftest': cmd_selftest(); break;
         default: usage(); exit(1);

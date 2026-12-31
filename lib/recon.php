@@ -45,7 +45,7 @@ function probe_plugin_slugs() {
         'wp-file-manager', 'simple-file-list', 'theme-file-manager', 'file-manager',
         'revslider', 'woocommerce', 'elementor', 'elementor-pro', 'pro-elements',
         'forminator', 'ninja-forms', 'ninja-forms-uploads', 'acf', 'acf-extended',
-        'the-events-calendar', 'activitypub', 'gravityforms', 'wp-rocket', 'locateandfilter',
+        'the-events-calendar', 'activitypub', 'gravityforms', 'wp-rocket', 'locateandfilter', 'ics-calendar',
         'contact-form-7', 'wordpress-seo',
         'wp-symposium', 'akismet', 'hello-dolly', 'classic-editor',
         'wp-fastest-cache', 'litespeed-cache', 'wordfence', 'updraftplus', 'jetpack',
@@ -70,6 +70,7 @@ function probe_plugin_statics($slug) {
         'gravityforms'     => ['change_log.txt'],   // premium: gak ada readme.txt; versi di change_log.txt
         'wp-rocket'        => ['readme.txt'],
         'locateandfilter'  => ['readme.txt', 'README.txt'],
+        'ics-calendar'     => ['readme.txt'],
     ];
     return $map[$slug] ?? [];
 }
@@ -91,6 +92,7 @@ function probe_plugin_files($slug) {
         'gravityforms'       => ['gravityforms.php'],
         'wp-rocket'          => ['wp-rocket.php'],
         'locateandfilter'    => ['locateandfilter.php'],
+        'ics-calendar'       => ['ics-calendar.php'],
     ];
     return $map[$slug] ?? [];
 }
@@ -342,6 +344,7 @@ function vuln_db() {
             ['slug' => 'gravityforms', 'max' => '3.2.1', 'title' => 'Gravity Forms: submit form/multifile unauth nulis file (polyglot image+PHP) ke uploads/gravity_forms/<form>-<wp_hash>/tmp+<y>/<m> dgn nama asli; >= 3.2.2 gate wp_check_filetype (mimes WP) bikin .php cuma lolos kalau site nambah upload_mimes', 'cve' => 'CVE-2026-19513', 'type' => 'Upload -> File write/RCE-ish'],
             ['slug' => 'wp-rocket', 'max' => '3.24.1', 'title' => 'WP Rocket: beacon rocket_beacon (nopriv) simpan preload_fonts URL attacker -> Host Fonts Locally download CSS/font attacker -> nulis file ngikut path+ekstensi URL apa adanya (.php) = RCE unauth', 'cve' => 'CVE-2026-125812', 'type' => 'Beacon -> RCE'],
             ['slug' => 'locateandfilter', 'max' => '1.7.1', 'title' => 'LocateAndFilter: nonce check preview partial + getMarkers dikomentari -> marker PHP ketulis ke cache-preview.json lalu di-include get_local_file_contents() = RCE unauth (Linux)', 'cve' => 'CVE-2026-116625', 'type' => 'Cache include -> RCE'],
+            ['slug' => 'ics-calendar', 'max' => '12.3.2', 'title' => 'ICS Calendar: AJAX r34ics_ajax (nopriv) key invalid js_args[args] gak di-unset + extract() di display_calendar -> args mentah (title/url/view) = feed ICS external/SSRF + konten attacker; print+ajax_key nimpa opsi r34ics_ajax_args_<hex> (bukan RCE)', 'cve' => 'belum ada (fixed 12.4.0)', 'type' => 'Args injection/SSRF'],
         ],
     ];
 }
