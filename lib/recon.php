@@ -53,6 +53,11 @@ function probe_plugin_slugs() {
 }
 
 /** file statis (non-.php) penanda plugin: kalau non-404 = plugin terpasang */
+/** slug tema premium yang di-probe walau gak muncul di HTML (handler unauth di functions.php) */
+function probe_theme_slugs() {
+    return ['flozen-theme', 'zella-theme'];
+}
+
 function probe_plugin_statics($slug) {
     $map = [
         'wp-file-manager'  => ['readme.txt'],
@@ -236,13 +241,29 @@ function print_wfm($wfm) {
 
 function enum_themes(Http $h, $homeBody) {
     $themes = [];
+    $inPage = [];
     preg_match_all('#wp-content/themes/([A-Za-z0-9_.-]+)/#', (string) $homeBody, $m);
-    foreach (array_unique($m[1]) as $t) {
-        $v = null;
+    foreach (array_unique($m[1]) as $t) $inPage[$t] = true;
+    $union = $inPage;
+    foreach (probe_theme_slugs() as $t) $union[$t] = true;
+    foreach (array_keys($union) as $t) {
+        $v = null; $name = null;
         $r = $h->request($h->u("/wp-content/themes/$t/style.css"));
-        if ($r['code'] === 200 && preg_match('/^\s*Version:\s*([^\r\n]+)/mi', $r['body'], $mm)) $v = trim($mm[1]);
-        $themes[$t] = ['version' => $v];
+        $css = ($r['code'] === 200) ? (string) $r['body'] : '';
+        if ($css !== '') {
+            if (preg_match('/^\s*Version:\s*([^\r\n]+)/mi', $css, $mm)) $v = trim($mm[1]);
+            if (preg_match('/^\s*Theme Name:\s*([^\r\n]+)/mi', $css, $nm)) $name = trim($nm[1]);
+        }
+        $isTheme = isset($inPage[$t]) || ($r['code'] === 200 && ($name !== null || $v !== null));
+        if (!$isTheme) continue;
+        $themes[$t] = [
+            'version' => $v,
+            'name'    => $name,
+            'active'  => isset($inPage[$t]),
+            'source'  => isset($inPage[$t]) ? 'page' : 'probe',
+        ];
     }
+    ksort($themes);
     return $themes;
 }
 
@@ -346,10 +367,14 @@ function vuln_db() {
             ['slug' => 'locateandfilter', 'max' => '1.7.1', 'title' => 'LocateAndFilter: nonce check preview partial + getMarkers dikomentari -> marker PHP ketulis ke cache-preview.json lalu di-include get_local_file_contents() = RCE unauth (Linux)', 'cve' => 'CVE-2026-116625', 'type' => 'Cache include -> RCE'],
             ['slug' => 'ics-calendar', 'max' => '12.3.2', 'title' => 'ICS Calendar: AJAX r34ics_ajax (nopriv) key invalid js_args[args] gak di-unset + extract() di display_calendar -> args mentah (title/url/view) = feed ICS external/SSRF + konten attacker; print+ajax_key nimpa opsi r34ics_ajax_args_<hex> (bukan RCE)', 'cve' => 'belum ada (fixed 12.4.0)', 'type' => 'Args injection/SSRF'],
         ],
+        'themes' => [
+            ['slug' => 'flozen-theme', 'max' => '1.5.0', 'title' => 'Flozen (NasaTheme): AJAX wp_handle_upload + zip_packet_font -> ZIP diekstrak ke uploads/nasa-custom-fonts tanpa filter ekstensi = upload PHP unauth', 'cve' => 'CVE-2025-49071', 'type' => 'Upload -> RCE'],
+            ['slug' => 'zella-theme',  'max' => '2.6.2', 'title' => 'Zella (NasaTheme): font upload action tanpa capability/nonce -> ZIP diekstrak ke uploads/nasa-custom-fonts = RCE unauth', 'cve' => 'CVE-2026-75873', 'type' => 'Upload -> RCE'],
+        ],
     ];
 }
 
-function vuln_hits(array $plugins, $wpVersion) {
+function vuln_hits(array $plugins, $wpVersion, array $themes = []) {
     $db = vuln_db();
     $hits = [];
     if ($wpVersion) {
@@ -361,6 +386,15 @@ function vuln_hits(array $plugins, $wpVersion) {
     foreach ($db['plugins'] as $v) {
         if (!isset($plugins[$v['slug']])) continue;
         $installed = $plugins[$v['slug']]['version'] ?? null;
+        if ($installed === null) {
+            $hits[] = $v + ['target' => $v['slug'] . ' (versi tidak diketahui)', 'unknown_version' => true];
+        } elseif (version_compare($installed, $v['max'], '<=')) {
+            $hits[] = $v + ['target' => $v['slug'] . ' ' . $installed];
+        }
+    }
+    foreach ($db['themes'] ?? [] as $v) {
+        if (!isset($themes[$v['slug']])) continue;
+        $installed = $themes[$v['slug']]['version'] ?? null;
         if ($installed === null) {
             $hits[] = $v + ['target' => $v['slug'] . ' (versi tidak diketahui)', 'unknown_version' => true];
         } elseif (version_compare($installed, $v['max'], '<=')) {
