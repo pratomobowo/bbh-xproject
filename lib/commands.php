@@ -65,12 +65,18 @@ function cmd_scan(Http $h, array $opts) {
     record('hfe', $hfe);
     print_hfe($hfe);
 
+    $stack = stack_fp($h, $wp, $home);
+    $stackHits = stack_hits($stack);
+    record('stack', $stack);
+    record('stack_hits', $stackHits);
+    print_stack($stack, $stackHits);
+
     head('NEXT STEP');
     dim('php bbhx.php -u ' . $h->base . ' shell -U admin -P admin123');
     dim('php bbhx.php -u ' . $h->base . ' brute -U admin');
     dim('php bbhx.php -u ' . $h->base . ' cmd --cmd "whoami"');
 
-    return ['wp' => $wp, 'plugins' => $plugins, 'themes' => $themes, 'users' => $users, 'uploads' => $uploads, 'misc' => $misc, 'vulns' => $hits, 'hfe' => $hfe];
+    return ['wp' => $wp, 'plugins' => $plugins, 'themes' => $themes, 'users' => $users, 'uploads' => $uploads, 'misc' => $misc, 'vulns' => $hits, 'hfe' => $hfe, 'stack' => $stack, 'stack_hits' => $stackHits];
 }
 
 function cmd_vuln(Http $h, array $opts) {
@@ -113,6 +119,12 @@ function cmd_vuln(Http $h, array $opts) {
     $hfe = hfe_probe($h, $plugins, $home);
     record('hfe', $hfe);
     print_hfe($hfe);
+
+    $stack = stack_fp($h, $wp, $home);
+    $stackHits = stack_hits($stack);
+    record('stack', $stack);
+    record('stack_hits', $stackHits);
+    print_stack($stack, $stackHits);
 }
 
 function cmd_enum(Http $h, array $opts) {
@@ -368,6 +380,17 @@ function cmd_hfe(Http $h, array $opts) {
     $hfe = hfe_probe($h, $plugins, $home);
     record('hfe', $hfe);
     print_hfe($hfe);
+}
+
+function cmd_stack(Http $h, array $opts) {
+    $wp = detect_wordpress($h);
+    $home = $wp['home']['body'];
+    record('target', $h->base);
+    $fp = stack_fp($h, $wp, $home);
+    $hits = stack_hits($fp);
+    record('stack', $fp);
+    record('stack_hits', $hits);
+    print_stack($fp, $hits);
 }
 
 function cmd_panel(Http $h, array $opts) {
@@ -1308,6 +1331,68 @@ function cmd_selftest() {
         && !$hfeNoMk['search'] && !$hfeNoMk['breadcrumbs'] && !$hfeNoMk['header'];
     $okHfeProbe ? ok('hfe probe helper OK (marker search/breadcrumbs/header, raw_reflect vs executed vs neutralized &#x5B;..&#x5D;, evidence)')
         : bad('hfe probe helper: ' . json_encode([$hfeMk, $hfeRaw, $hfeExec, $hfeClean]));
+    // 6f4) stack (core/PHP/web server): parser fingerprint + DB cabang + hits
+    $spA = stack_parse_server('Apache/2.4.71 (Ubuntu) OpenSSL/3.0.13 PHP/8.3.6', ['server' => 'Apache/2.4.71 (Ubuntu) OpenSSL/3.0.13 PHP/8.3.6']);
+    $spN = stack_parse_server('nginx/1.31.8');
+    $spL = stack_parse_server('LiteSpeed', ['x-litespeed-cache' => 'hit', 'x-powered-by' => 'PHP/8.3.6']);
+    $spP = stack_parse_server('PHP 8.3.6 Development Server');
+    $spC = stack_parse_server('cloudflare', ['cf-ray' => 'abc-SIN']);
+    $spGuess = stack_wp_version_guess('<link href="/wp-includes/css/dist/block-library/style.min.css?ver=7.2"><link href="/wp-includes/css/dist/x.css?ver=7.2"><script src="/wp-includes/js/jquery/jquery.min.js?ver=3.7.1">');
+    $spInfo1 = stack_parse_phpinfo('<h1 class="p">PHP Version 8.3.6</h1>');
+    $spInfo2 = stack_parse_phpinfo('<tr><td class="e">PHP Version </td><td class="v">8.3.6 </td></tr>');
+    $okStackParse = $spA['product'] === 'apache' && $spA['version'] === '2.4.71' && $spA['php'] === '8.3.6' && $spA['php_src'] === 'server header'
+        && $spN['product'] === 'nginx' && $spN['version'] === '1.31.8' && $spN['php'] === null
+        && $spL['product'] === 'litespeed' && $spL['version'] === null && $spL['php'] === '8.3.6' && $spL['php_src'] === 'x-powered-by' && $spL['litespeed_hint']
+        && $spP['product'] === 'php-builtin' && $spP['version'] === '8.3.6' && $spP['php'] === '8.3.6'
+        && $spC['product'] === null && $spC['cdn'] === 'cloudflare'
+        && $spGuess === '7.2' && $spInfo1 === '8.3.6' && $spInfo2 === '8.3.6';
+    $okStackParse ? ok('stack parse OK (Apache/nginx/LiteSpeed/PHP built-in/cloudflare, PHP header, WP ?ver= fallback, phpinfo)')
+        : bad('stack parse: ' . json_encode([$spA, $spN, $spL, $spP, $spC, $spGuess, $spInfo1, $spInfo2]));
+    $stHits = function ($wv, $pv, $prod, $sv) {
+        return stack_hits([
+            'is_wp' => true, 'wp_version' => $wv, 'php_version' => $pv,
+            'server' => ['product' => $prod, 'version' => $sv, 'raw' => '', 'cdn' => null, 'via' => null],
+        ]);
+    };
+    $stIds = function ($wv, $pv, $prod, $sv) use ($stHits) { return array_column($stHits($wv, $pv, $prod, $sv), 'id'); };
+    $stEq = function ($a, $b) { sort($a); sort($b); return $a === $b; };
+    $st0 = $stIds('7.1.1', '8.3.37', 'apache', '2.4.70');
+    $st1 = $stIds('7.1.4', '8.3.37', 'apache', '2.4.70');
+    $st2 = $stIds('7.2', '8.3.38', 'apache', '2.4.72');
+    $stP1 = $stIds('7.2', '8.3.36', 'apache', '2.4.72');
+    $stP2 = $stIds('7.2', '8.6.0', 'apache', '2.4.72');
+    $stP3 = $stIds('7.2', '8.6.1', 'apache', '2.4.72');
+    $stEol = $stHits('7.2', '8.1.2', 'apache', '2.4.72');
+    $stEolFlag = true;
+    foreach ($stEol as $h) if (in_array($h['id'], ['CVE-2026-109618', 'CVE-2026-151113'], true) && empty($h['eol'])) $stEolFlag = false;
+    $stPhpUnk = $stIds('7.2', null, 'apache', '2.4.72');
+    $okStackCorePhp = $stEq($st0, ['CVE-2026-87902','CVE-2026-119977','wp-core-baseline-7.1.5','CVE-2026-151113','CVE-2026-137827','CVE-2026-119618','apache-batch-2026-12'])
+        && $stEq($st1, ['wp-core-baseline-7.1.5','CVE-2026-151113','CVE-2026-137827','CVE-2026-119618','apache-batch-2026-12'])
+        && $st2 === []
+        && $stEq($stP1, ['CVE-2026-151113']) && $stEq($stP2, ['CVE-2026-151113']) && $stP3 === []
+        && $stEq(array_column($stEol, 'id'), ['CVE-2026-109618','CVE-2026-151113']) && $stEolFlag
+        && $stPhpUnk === ['php-unknown'];
+    $okStackCorePhp ? ok('stack core+PHP DB OK (WP per-cabang 7.1.1 kena 87902/119977/baseline, 7.1.4 baseline doang, 7.2 aman; PHP php2shell 8.3.36 aman, batch Des 8.3.37/8.6.0 kena, 8.3.38/8.6.1 aman, EOL 8.1 flag)')
+        : bad('stack core+PHP DB: ' . json_encode([$st0, $st1, $st2, $stP1, $stP2, $stP3, array_column($stEol, 'id'), $stEolFlag, $stPhpUnk]));
+    $sv0 = $stIds('7.2', '8.3.38', 'nginx', '1.31.8');
+    $sv1 = $stIds('7.2', '8.3.38', 'nginx', '1.31.9');
+    $sv2 = $stIds('7.2', '8.3.38', 'nginx', '1.30.6');
+    $sv3 = $stIds('7.2', '8.3.38', 'nginx', '1.30.7');
+    $sv4 = $stHits('7.2', '8.3.38', 'litespeed', null);
+    $sv5 = $stIds('7.2', '8.3.38', 'litespeed', '6.3.6');
+    $sv6 = $stHits('7.2', '8.3.38', 'litespeed', '6.3.7');
+    $sv7 = $stIds('7.2', '8.3.38', 'litespeed', '6.3.8');
+    $sv8 = $stIds('7.2', '8.3.38', null, null);
+    $sv6Unk = true; foreach ($sv6 as $h) if (empty($h['unknown_version'])) $sv6Unk = false;
+    $svNginx = ['CVE-2026-121810','CVE-2026-123007','CVE-2026-123633','CVE-2026-123634','nginx-batch-2026-11'];
+    $okStackServer = $stEq($sv0, $svNginx) && $sv1 === [] && $stEq($sv2, $svNginx) && $sv3 === []
+        && count($sv4) === 1 && $sv4[0]['id'] === 'litespeed-unknown' && !empty($sv4[0]['unknown_version'])
+        && has($sv4[0]['cve'], 'CVE-2026-93903') && has($sv4[0]['title'], 'LSQUIC')
+        && $stEq($sv5, ['CVE-2026-93903','lsquic-http3-2026-11'])
+        && $stEq(array_column($sv6, 'id'), ['CVE-2026-93903','lsquic-http3-2026-11']) && $sv6Unk
+        && $sv7 === [] && $sv8 === ['server-unknown'];
+    $okStackServer ? ok('stack server DB OK (nginx 1.31.8/1.30.6 kena 5 advisory, 1.31.9/1.30.7 aman; Apache 2.4.70 kena 119618+137827, 2.4.72 aman; LiteSpeed versi hidden/6.3.6/6.3.7 unknown BUILD/6.3.8 aman)')
+        : bad('stack server DB: ' . json_encode([$sv0, $sv1, $sv2, $sv3, $sv4, $sv5, array_column($sv6, 'id'), $sv6Unk, $sv7, $sv8]));
     // 6g) tema output (blood & neon): banner, col on/off, box/head
     $Gc = $G['color']; $Gj = $G['json'];
     $G['color'] = true; $G['json'] = false;

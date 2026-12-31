@@ -385,6 +385,72 @@ function vuln_db() {
             ['slug' => 'flozen-theme', 'max' => '1.5.0', 'title' => 'Flozen (NasaTheme): AJAX wp_handle_upload + zip_packet_font -> ZIP diekstrak ke uploads/nasa-custom-fonts tanpa filter ekstensi = upload PHP unauth', 'cve' => 'CVE-2025-49071', 'type' => 'Upload -> RCE'],
             ['slug' => 'zella-theme',  'max' => '2.6.2', 'title' => 'Zella (NasaTheme): font upload action tanpa capability/nonce -> ZIP diekstrak ke uploads/nasa-custom-fonts = RCE unauth', 'cve' => 'CVE-2026-75873', 'type' => 'Upload -> RCE'],
         ],
+        // lane core/PHP/web server (tanpa plugin) — aturan cabang: branches[branch]=fixed pertama, max_vuln=batas cabang lain,
+        // min=batas bawah, eol_below=cabang EOL (dianggap rentan), unknown_at=butuh build/cek manual.
+        'stack' => [
+            'core' => [
+                [
+                    'id' => 'CVE-2026-87902',
+                    'title' => 'unauth path traversal di get_page_template() page-template resolution -> include file .php lokal di luar theme = conditional RCE',
+                    'cve' => 'CVE-2026-87902', 'type' => 'Unauth Path Traversal -> conditional RCE (8.1)',
+                    'min' => '4.7.0',
+                    'branches' => ['4.7'=>'4.7.37','4.8'=>'4.8.32','4.9'=>'4.9.33','5.0'=>'5.0.29','5.1'=>'5.1.26','5.2'=>'5.2.28','5.3'=>'5.3.25','5.4'=>'5.4.23','5.5'=>'5.5.22','5.6'=>'5.6.21','5.7'=>'5.7.19','5.8'=>'5.8.17','5.9'=>'5.9.18','6.0'=>'6.0.16','6.1'=>'6.1.14','6.2'=>'6.2.13','6.3'=>'6.3.12','6.4'=>'6.4.12','6.5'=>'6.5.12','6.6'=>'6.6.9','6.7'=>'6.7.9','6.8'=>'6.8.10','6.9'=>'6.9.9','7.0'=>'7.0.6','7.1'=>'7.1.2'],
+                    'need' => 'unauth; butuh file .php lokal yang bisa di-include + precondition theme/server (folder page-* / theme page template)',
+                    'note' => 'dirilis 22 Sep 2026 (7.1.2); aktif dieksploitasi Okt 2026; 7.2 aman',
+                ],
+                [
+                    'id' => 'CVE-2026-119977',
+                    'title' => 'unauth upgrade-window RCE: staging path predictable + web-accessible saat full-package core upgrade (wp-content/upgrade/.../wp-admin/setup-config.php) = TOCTOU race',
+                    'cve' => 'CVE-2026-119977', 'type' => 'Unauth RCE (upgrade window, 8.1; CISA KEV)',
+                    'min' => '4.7.0',
+                    'branches' => ['4.7'=>'4.7.39','4.8'=>'4.8.34','4.9'=>'4.9.35','5.0'=>'5.0.31','5.1'=>'5.1.28','5.2'=>'5.2.30','5.3'=>'5.3.27','5.4'=>'5.4.25','5.5'=>'5.5.24','5.6'=>'5.6.23','5.7'=>'5.7.21','5.8'=>'5.8.19','5.9'=>'5.9.20','6.0'=>'6.0.18','6.1'=>'6.1.16','6.2'=>'6.2.15','6.3'=>'6.3.14','6.4'=>'6.4.14','6.5'=>'6.5.14','6.6'=>'6.6.11','6.7'=>'6.7.11','6.8'=>'6.8.12','6.9'=>'6.9.11','7.0'=>'7.0.8','7.1'=>'7.1.4'],
+                    'need' => 'cuma pas update core full-package (staging di wp-content/upgrade kebuka dari web)',
+                    'note' => 'dirilis 28 Okt 2026 (7.1.4), CISA KEV 3 Nov 2026; 7.2 aman',
+                ],
+                [
+                    'id' => 'wp-core-baseline-7.1.5',
+                    'title' => 'rilis keamanan 7.1.5 (18 Nov 2026, 20 fix: 18 vuln + 2 hardening) + backport cabang (7.0.9, 6.9.12, 6.8.13, ...) — di bawah versi cabang ini belum dapat semua fix',
+                    'cve' => 'tanpa CVE publik (18 fix keamanan)', 'type' => 'Security baseline per cabang',
+                    'min' => '4.7.0',
+                    'branches' => ['4.7'=>'4.7.40','4.8'=>'4.8.35','4.9'=>'4.9.36','5.0'=>'5.0.32','5.1'=>'5.1.29','5.2'=>'5.2.31','5.3'=>'5.3.28','5.4'=>'5.4.26','5.5'=>'5.5.25','5.6'=>'5.6.24','5.7'=>'5.7.22','5.8'=>'5.8.20','5.9'=>'5.9.21','6.0'=>'6.0.19','6.1'=>'6.1.17','6.2'=>'6.2.16','6.3'=>'6.3.15','6.4'=>'6.4.15','6.5'=>'6.5.15','6.6'=>'6.6.12','6.7'=>'6.7.12','6.8'=>'6.8.13','6.9'=>'6.9.12','7.0'=>'7.0.9','7.1'=>'7.1.5'],
+                    'note' => '7.2 (8 Des 2026) = cabang aktif terbaru, sudah termasuk semua fix 7.1.5',
+                ],
+            ],
+            'php' => [
+                [
+                    'id' => 'CVE-2026-109618',
+                    'title' => 'php2shell: OOM handling corruption + stale request state -> unauth RCE di semua SAPI (mod_php, PHP-FPM, php-cgi, LiteSpeed, FrankenPHP)',
+                    'cve' => 'CVE-2026-109618, CVE-2026-109619', 'type' => 'Unauth RCE (critical 9.2, CISA KEV)',
+                    'min' => '5.4.0',
+                    'branches' => ['8.2'=>'8.2.35','8.3'=>'8.3.36','8.4'=>'8.4.27','8.5'=>'8.5.12'],
+                    'eol_below' => '8.2',
+                    'need' => 'request HTTP ke script PHP apa aja (semua SAPI); fixed 8.2.35/8.3.36/8.4.27/8.5.12; 8.6+ aman',
+                    'note' => 'EOL 8.1 ke bawah: gak ada rilis upstream, cuma backport sumber / paket distro (versi string bisa tetep sama)',
+                ],
+                [
+                    'id' => 'CVE-2026-151113',
+                    'title' => 'PHP batch Des 2026 (15 CVE, fixed 8.2.37/8.3.38/8.4.29/8.5.14/8.6.1): kritikal = mod_php UAF internal redirect/ErrorDocument 400 (151113), mod_php memory corruption aborted include (150630), SQLi gb18030 mysqlnd (151070), command injection legacy charset (128988), OPcache JIT (150691); + FPM status XSS, mysqlnd over-read, DateTimeZone DoS, dll',
+                    'cve' => 'CVE-2026-151113, CVE-2026-150630, CVE-2026-151070, CVE-2026-128988, CVE-2026-150691 (+10 lain)',
+                    'type' => 'Kritikal (mayoritas butuh konteks)',
+                    'branches' => ['8.2'=>'8.2.37','8.3'=>'8.3.38','8.4'=>'8.4.29','8.5'=>'8.5.14','8.6'=>'8.6.1'],
+                    'eol_below' => '8.2',
+                    'need' => '151113/150630 = mod_php (Apache module) + ErrorDocument/virtual include; 151070 = koneksi MySQL charset gb18030; 128988 = locale/codepage lama + shell; 150691 = OPcache JIT ON',
+                    'note' => 'dirilis 17 Des 2026; versi string distro bisa sama walau sudah dibackport — cek changelog paket',
+                ],
+            ],
+            'server' => [
+                ['id'=>'CVE-2026-123007','product'=>'nginx','title'=>'nginx HTTP/2 flow control memory corruption -> unauth RCE (HTTP/2 aktif; default di paket resmi)','cve'=>'CVE-2026-123007','type'=>'Unauth RCE (9.2)','min'=>'1.9.5','branches'=>['1.30'=>'1.30.7'],'max_vuln'=>'1.31.8','need'=>'HTTP/2 enabled','note'=>'fixed 1.30.7 (stable) / 1.31.9 (mainline); nginx Plus 37.0.8.1 / 37.3.0.1'],
+                ['id'=>'CVE-2026-123633','product'=>'nginx','title'=>'nginx HTTP/2 use-after-free pas proxy ke upstream (butuh HTTP/2 + proxy_pass + worker low on worker_connections)','cve'=>'CVE-2026-123633','type'=>'Unauth RCE (9.2)','min'=>'1.19.7','branches'=>['1.30'=>'1.30.7'],'max_vuln'=>'1.31.8','need'=>'HTTP/2 + proxy ke backend','note'=>'fixed 1.30.7 / 1.31.9'],
+                ['id'=>'CVE-2026-121810','product'=>'nginx','title'=>'nginx HTTP/3 use-after-free (butuh HTTP/3 + proxy)','cve'=>'CVE-2026-121810','type'=>'Unauth RCE (9.2)','min'=>'1.25.0','branches'=>['1.30'=>'1.30.7'],'max_vuln'=>'1.31.8','need'=>'HTTP/3 enabled','note'=>'fixed 1.30.7 / 1.31.9'],
+                ['id'=>'CVE-2026-123634','product'=>'nginx','title'=>'nginx resolver use-after-free pas response processing (butuh resolver + attacker kontrol hostname upstream)','cve'=>'CVE-2026-123634','type'=>'RCE (9.2, kondisional)','min'=>'0.6.18','branches'=>['1.30'=>'1.30.7'],'max_vuln'=>'1.31.8','need'=>'resolver dikonfigurasi + upstream hostname attacker','note'=>'fixed 1.30.7 / 1.31.9'],
+                ['id'=>'nginx-batch-2026-11','product'=>'nginx','title'=>'nginx batch Nov 2026 lain: DoS infinite loop TLS 1.3 (CVE-2026-118899), buffer overflow alias+try_files (CVE-2026-125283), stream ssl_preread (CVE-2026-123640), client cert SNI bypass (CVE-2026-120967), mail proxy UAF (CVE-2026-113425), PROXY v2 NULL deref (CVE-2026-120993)','cve'=>'CVE-2026-118899, CVE-2026-125283, CVE-2026-123640, CVE-2026-120967, CVE-2026-113425, CVE-2026-120993','type'=>'DoS / edge configs','min'=>'0.5.33','branches'=>['1.30'=>'1.30.7'],'max_vuln'=>'1.31.8','note'=>'fixed 1.30.7 / 1.31.9'],
+                ['id'=>'CVE-2026-137827','product'=>'apache','title'=>'Apache mod_http2 RCE via host name lookups (heap corruption, concurrent HTTP/2 req ke resource yang minta reverse DNS client)','cve'=>'CVE-2026-137827','type'=>'RCE (9.8, kondisional)','min'=>'2.4.17','max_vuln'=>'2.4.71','need'=>'HTTP/2 + reverse DNS lookup (Require host / HostnameLookups On/Double) + attacker kontrol rDNS utk menang race','note'=>'fixed 2.4.72 (9 Des 2026); dampak yang didemonstrasikan = DoS crash worker'],
+                ['id'=>'CVE-2026-119618','product'=>'apache','title'=>'Apache mod_http2 heap corruption/RCE di assign_headers() (concurrent HTTP/2 requests)','cve'=>'CVE-2026-119618','type'=>'RCE (critical, kondisional)','min'=>'2.4.55','max_vuln'=>'2.4.70','need'=>'HTTP/2 enabled','note'=>'fixed 2.4.71 (11 Nov 2026)'],
+                ['id'=>'apache-batch-2026-12','product'=>'apache','title'=>'Apache HTTPD < 2.4.72: 14 CVE (1 critical + 4 important: mod_ssl UAF CVE-2026-121991, mod_ssl HTTP/2 UAF CVE-2026-130807, mod_http2 pseudo-header NULL deref CVE-2026-138782, dll)','cve'=>'CVE-2026-121991, CVE-2026-130807, CVE-2026-138782 (+10)','type'=>'UAF/DoS/moderate','min'=>'2.4.0','max_vuln'=>'2.4.71','note'=>'fixed 2.4.72'],
+                ['id'=>'CVE-2026-93903','product'=>'litespeed','title'=>'LiteSpeed Web Server < 6.3.7 build 1: double-decoding internal redirect (%252e%252e) -> low-priv tenant execute code di akun lain','cve'=>'CVE-2026-93903','type'=>'Code exec (9.4, low-priv tenant)','unknown_at'=>['6.3.7'],'max_vuln'=>'6.3.6','need'=>'akses low-privileged tenant + internal redirect','note'=>'fixed 6.3.7 build 1; versi/build gak lewat HTTP — cek /usr/local/lsws/BUILD manual'],
+                ['id'=>'lsquic-http3-2026-11','product'=>'litespeed','title'=>'LiteSpeed LSQUIC HTTP/3 use-after-free -> unauth RCE (HTTP/3 aktif; default di LSWS Enterprise)','cve'=>'tanpa CVE (per 30 Des 2026)','type'=>'Unauth RCE (9.2)','unknown_at'=>['6.3.7','6.4.0'],'max_vuln'=>'6.3.6','need'=>'HTTP/3/QUIC enabled di UDP 443','note'=>'fixed LSWS 6.3.7 build 8 / 6.4.0 RC2 build 6, OpenLiteSpeed 1.9.4, Web ADC 3.4.1; 6.3.7 aja gak cukup — cek BUILD >= 8'],
+            ],
+        ],
     ];
 }
 

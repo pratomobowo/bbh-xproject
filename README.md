@@ -1,8 +1,8 @@
 # bbhx — WordPress Exploit Toolkit
 
-**Versi:** `3.7.0`
+**Versi:** `3.8.0`
 **Bahasa:** PHP 8.1+ (CLI, multi-file: `bbhx.php` + `lib/*.php`)
-**Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar, tema NasaTheme mock)
+**Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar, tema NasaTheme mock, HFE 2.9.6, stack fingerprint)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command / panel web
 
 `bbhx` itu tool CLI buat ngetes keamanan WordPress: recon → cari vuln → dapetin akses (lewat plugin rentan tanpa kredensial, brute force, atau kredensial valid) → pasang webshell PHP (`?bbhx=<command>`; sejak **v3.1.0** shell-nya = **bbhx shell v4**: exec engine + bypass `disable_functions` (pcntl_exec/FFI/COM/LD_PRELOAD) + file manager + DB/dump + PHP eval + aksi WP lengkap (`wpadmin`/`wpplugins`/`wpplugin`/`wpthemes`/`wpposts`/`wppost`/`wpusers`/`wpuserdel`/`wpconfig`/`wpcli`) + panel web ber-kunci `?bbhx=panel&k=<key>` dengan tab WordPress, plus action `upgrade` buat naikin shell lama ke v4) → eksekusi command di server. Sejak **v2.5.0** kodenya di-split: `bbhx.php` cuma entry point (args + dispatch), logic-nya pecah jadi module-module di folder `lib/` biar gak pusing baca satu file raksasa.
@@ -23,7 +23,24 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v3.7.0 (rilis terakhir) — advisory 8 plugin (Des 2026) + probe read-only HFE (WPSEC-2026-6703)
+### v3.8.0 (rilis terakhir) — lane baru: fingerprint + DB CVE WordPress core / PHP / web server (tanpa plugin)
+
+- **Modul baru `lib/mod-stack.php`** (prefix `stack_*`, **read-only / informasional, bukan jalur shell**; action CLI `stack`, juga dipanggil `scan` & `vuln`):
+  - `stack_parse_server($server, $headers)`: deteksi produk + versi dari `Server` header — Apache, nginx, OpenResty, LiteSpeed, Microsoft-IIS, Caddy, PHP built-in (`PHP x.y.z Development Server`); versi PHP dari `X-Powered-By` / `Server` (`PHP/x.y.z`), hint LiteSpeed dari header `X-LiteSpeed-*`, CDN dari `cf-ray`/`x-sucuri-id`, proxy dari `Via`.
+  - `stack_wp_version_guess($html)`: fallback versi WP core dari asset core `?ver=` (block-library css / wp-emoji / load-styles / load-scripts) kalau meta generator, RSS feed, dan readme.html ketutup.
+  - `stack_php_probe($h)` + `stack_parse_phpinfo()`: kalau versi PHP gak ada di header, probe ringan GET `/phpinfo.php` & `/info.php` (cuma dipakai kalau ketemu halaman phpinfo).
+  - `stack_fp($h, $wp, $home)`: gabungin semuanya (fallback header `wp-login.php` kalau PHP/server belum ketemu); `stack_ver_vuln($ver, $entri)` = matcher aturan cabang (`branches[branch]` = fixed pertama di cabang, `max_vuln`, `min`, `eol_below`, `unknown_at`); `stack_hits($fp)` cocokin ke `vuln_db()['stack']`; `print_stack()` nampilin fingerprint + hit (tag `[x]` = versi kena, `[?]` = versi gak ketahuan / butuh BUILD).
+- **`vuln_db()['stack']`** (baru di `lib/recon.php`, 3 komponen):
+  - **core** (fixed per cabang): `CVE-2026-87902` — unauth path traversal `get_page_template()` → include `.php` lokal = conditional RCE (fixed 7.1.2 / 7.0.6 / 6.9.9 / ... / 4.7.37; 7.2 aman); `CVE-2026-119977` — unauth upgrade-window RCE staging path predictable saat full-package upgrade (fixed 7.1.4 / 7.0.8 / 6.9.11 / ... / 4.7.39; CISA KEV; 7.2 aman); `wp-core-baseline-7.1.5` — rilis keamanan 7.1.5 (18 Nov 2026, 20 fix) + backport cabang (7.0.9, 6.9.12, 6.8.13, dst; 7.2 sudah termasuk).
+  - **php** (fixed per cabang + `eol_below` 8.2): `CVE-2026-109618` + `CVE-2026-109619` (php2shell, unauth RCE semua SAPI, fixed 8.2.35 / 8.3.36 / 8.4.27 / 8.5.12; 8.6+ aman); `CVE-2026-151113` dkk — batch PHP 17 Des 2026 (15 CVE: 151113 & 150630 mod_php UAF/memory corruption, 151070 SQLi gb18030 mysqlnd, 128988 command injection legacy charset, 150691 OPcache JIT, + 10 lain; fixed 8.2.37 / 8.3.38 / 8.4.29 / 8.5.14 / 8.6.1). EOL 8.1 ke bawah ditandai `eol` (backport cuma di distro, versi string bisa sama).
+  - **server**: nginx — `CVE-2026-123007` (HTTP/2 flow control → unauth RCE), `CVE-2026-123633` (HTTP/2 UAF proxy), `CVE-2026-121810` (HTTP/3 UAF), `CVE-2026-123634` (resolver UAF), batch Nov 2026 lain (fixed 1.30.7 stable / 1.31.9 mainline); Apache — `CVE-2026-137827` (mod_http2 RCE via host name lookups, fixed 2.4.72), `CVE-2026-119618` (mod_http2 heap corruption/RCE, fixed 2.4.71), batch 2.4.72; LiteSpeed — `CVE-2026-93903` (< 6.3.7 build 1, low-priv tenant code exec) + LSQUIC HTTP/3 UAF (tanpa CVE; fixed 6.3.7 build 8 / 6.4.0 RC2 build 6 / OpenLiteSpeed 1.9.4; versi 6.3.7 butuh cek BUILD).
+  - Catatan: versi server yang disembunyikan (`Server: nginx` / `LiteSpeed` tanpa nomor) atau PHP tanpa `X-Powered-By` tetap dilaporin sebagai hit `[?]` berisi daftar kandidat CVE buat dicek manual.
+- **CLI**: action baru `stack` (entry `bbhx.php` + `cmd_stack()`), blok `STACK (WP core / PHP / web server)` ikut muncul di `scan` & `vuln`; JSON `--json` dapat key `stack` + `stack_hits`.
+- **Selftest** 57 cek hijau (+3: `stack parse OK` — parser Apache/nginx/LiteSpeed/PHP built-in/cloudflare + PHP header + WP `?ver=` fallback + phpinfo; `stack core+PHP DB OK` — WP 7.1.1 kena 87902/119977/baseline, 7.1.4 baseline doang, 7.2 aman; PHP 8.3.36 aman php2shell, batch Des kena di 8.3.37/8.6.0, aman di 8.3.38/8.6.1, EOL 8.1 flag; `stack server DB OK` — nginx 1.31.8/1.30.6 vs 1.31.9/1.30.7, Apache 2.4.70 vs 2.4.72, LiteSpeed hidden/6.3.6/6.3.7/6.3.8).
+- **Tes lab Linux** (WSL `/opt/hfe-lab`, WP 7.2 + PHP 8.3.6 built-in server `php -S`): action `stack` → `WordPress core 7.2 (meta generator)`, `PHP 8.3.6 (x-powered-by)`, hit `PHP 8.3.6 [CVE-2026-109618, CVE-2026-109619] php2shell` + `[CVE-2026-151113 ...] batch Des 2026`; web server `[?]` tidak terdeteksi karena `php -S` gak ngirim `Server` header (cuma `X-Powered-By`) — diuji di unit test pakai header Apache/nginx/LiteSpeed.
+- **Belum ada modul exploit** core/PHP/server di luar wp2shell — lane ini murni fingerprint + DB dulu; kandidat exploit berikutnya: php2shell (CVE-2026-109618/109619), nginx HTTP/2 (CVE-2026-123007/123633), Apache mod_http2 (CVE-2026-119618/137827), WP core 87902/119977.
+
+### v3.7.0 — advisory 8 plugin (Des 2026) + probe read-only HFE (WPSEC-2026-6703)
 
 - **`vuln_db()` nambah 8 plugin** (advisory Des 2026, verifikasi dari WPSec + wp.org changelog):
   - `elementor` ≤ 4.4.4 — Contributor+ stored XSS via link custom attributes + REST `_elementor_data` (fixed 4.4.5; `CVE-2026-162850`, `WPSEC-2026-6891`, `WPSEC-2026-6892`).
@@ -445,6 +462,7 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 | `wpconfig` | Lihat/ubah define `wp-config.php` lewat shell v4: tanpa opsi = tampil; `--set NAMA=NILAI` (backup `.bbhx-bak` sekali); `--restore` (balikin dari backup). |
 | `wpcli` | Jalanin WP-CLI di target lewat shell v4: `--cmd "plugin list"`. |
 | `upgrade` | Upgrade shell lama di target (v1/v2/v3 → v4, atau `--force` tulis ulang v4 + kunci panel baru); fallback file baru kalau in-place gagal. |
+| `stack` | **Lane core/PHP/web server** (read-only, tanpa plugin): fingerprint versi WP core + PHP + web server, lalu cocokkan ke DB stack (`vuln_db()['stack']`) — WP core CVE-2026-87902 / CVE-2026-119977 / baseline 7.1.5, PHP php2shell + batch Des 2026, nginx / Apache / LiteSpeed. Juga ikut jalan di `scan` & `vuln`. |
 | `auto` | **FULL AUTO**: `scan` → `plan` (vektor dari `vuln_db` + plugin + tema) → `inject` (tema NasaTheme + semua modul unauth / admin / reset / login + auto-inject `ics-calendar`) → `info` → `cmd` (`whoami` / `--auto-cmd`) → laporan tahap. Opsi: `--only a,b`, `--skip a,b`, `--dry-run`, `--auto-cmd CMD`. |
 | `exploit` | Alias dari `auto` (scan + inject sekaligus). |
 | `selftest` | Tes internal tool (gak butuh `-u`): version compare, parser multicall, lint shell & snippet, builder shell v4 (kunci + bypass + aksi WP + runtime 403/HTML/wpconfig), generator zip, sinkronisasi DB, plan auto, tema output, lane tema (hit/plan/zip NasaTheme). |
@@ -1038,9 +1056,14 @@ DB bawaan ada di fungsi `vuln_db()` dalam `lib/recon.php` — formatnya array:
 'themes' => [
     ['slug' => 'flozen-theme', 'max' => '1.5.0', 'title' => '...', 'cve' => 'CVE-2025-49071', 'type' => 'Upload -> RCE'],
 ],
+'stack' => [
+    'core'   => [['id' => 'CVE-2026-87902', 'min' => '4.7.0', 'branches' => ['7.1' => '7.1.2', '7.0' => '7.0.6', ...], 'title' => '...', 'cve' => '...', 'type' => '...']],
+    'php'    => [['id' => 'CVE-2026-109618', 'min' => '5.4.0', 'branches' => ['8.3' => '8.3.36', ...], 'eol_below' => '8.2', ...]],
+    'server' => [['id' => 'CVE-2026-123007', 'product' => 'nginx', 'min' => '1.9.5', 'branches' => ['1.30' => '1.30.7'], 'max_vuln' => '1.31.8', ...]],
+],
 ```
 
-Entri cocok kalau versi terdeteksi `<= max` (`version_compare`); opsional `min` (cocok kalau `ver >= min`). Daftar plugin yang di-probe (selain yang kelihatan di HTML) ada di `probe_plugin_slugs()`; file penanda plugin ada di `probe_plugin_statics()` (statis: readme / changelog / license / release_log) dan `probe_plugin_files()` (file utama `.php`, cuma dihitung kalau code 200). **Tema** (`'themes'`): `vuln_hits($plugins, $wpVersion, $themes)` cocokin `$themes[slug]['version']`; slug yang di-probe walau gak muncul di HTML ada di `probe_theme_slugs()` (versi + nama dari `/wp-content/themes/<slug>/style.css`); versi tema null → dianggap hit dengan flag `unknown_version` (tetap dicoba `auto`).
+Entri cocok kalau versi terdeteksi `<= max` (`version_compare`); opsional `min` (cocok kalau `ver >= min`). Khusus `stack` (lane core/PHP/server) aturannya per cabang: `branches[branch]` = versi fixed pertama di cabang itu (rentan kalau `ver < fixed`); cabang yang gak ada di map dicek ke `max_vuln` (`ver <= max_vuln` = rentan, cabang lebih baru dianggap aman); `eol_below` = cabang di bawah itu EOL (dianggap rentan, ditandai `eol` — backport cuma di paket distro); `unknown_at` = daftar versi yang gak bisa diputuskan dari nomor doang (butuh BUILD/manual, jadi `[?]`). Server yang versinya disembunyikan (`Server: nginx` tanpa nomor) tetap dapat hit `[?]` berisi daftar advisory komponen itu. `stack_hits()` dipakai `print_stack()`, action `stack`, `scan`, `vuln`. Daftar plugin yang di-probe (selain yang kelihatan di HTML) ada di `probe_plugin_slugs()`; file penanda plugin ada di `probe_plugin_statics()` (statis: readme / changelog / license / release_log) dan `probe_plugin_files()` (file utama `.php`, cuma dihitung kalau code 200). **Tema** (`'themes'`): `vuln_hits($plugins, $wpVersion, $themes)` cocokin `$themes[slug]['version']`; slug yang di-probe walau gak muncul di HTML ada di `probe_theme_slugs()` (versi + nama dari `/wp-content/themes/<slug>/style.css`); versi tema null → dianggap hit dengan flag `unknown_version` (tetap dicoba `auto`).
 
 Isi bawaan **v3.6.0**:
 
