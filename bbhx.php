@@ -14,7 +14,7 @@
  */
 
 // ------------------------------------------------------------------ globals
-define('BBHX_VERSION', '2.6.0');
+define('BBHX_VERSION', '2.7.0');
 
 $G = [
     'color' => true,
@@ -35,6 +35,8 @@ require __DIR__ . '/lib/mod-pe.php';
 require __DIR__ . '/lib/mod-forms.php';
 require __DIR__ . '/lib/mod-tec.php';
 require __DIR__ . '/lib/mod-activitypub.php';
+require __DIR__ . '/lib/mod-gravityforms.php';
+require __DIR__ . '/lib/mod-wprocket.php';
 require __DIR__ . '/lib/login.php';
 require __DIR__ . '/lib/acquire.php';
 require __DIR__ . '/lib/commands.php';
@@ -72,6 +74,8 @@ function usage() {
         --pe-alt          versi > 4.2.2 (patched): coba ekstensi php8/php9/php10 di field file_types longgar
         --ap-url URL      payload server manual buat modul ActivityPub (default: server bbhx sendiri,
                           port 8080/80 — target harus bisa nge-reach mesin bbhx)
+        --wpr-url URL     payload server TLS manual buat modul WP Rocket (default: server bbhx sendiri,
+                          port 443/8080/80 + cert self-signed — target harus bisa nge-reach mesin bbhx)
         --json            output JSON
         --no-color        tanpa warna
         --debug           log debug
@@ -97,7 +101,7 @@ function parse_args(array $argv) {
         'timeout' => 20, 'ua' => '',
         'json' => false, 'color' => true, 'debug' => false, 'help' => false,
         'pe_max' => 150000, 'pe_conc' => 40, 'pe_time' => 180, 'pe_alt' => false,
-        'ap_url' => null,
+        'ap_url' => null, 'wpr_url' => null,
     ];
     $actions = ['scan', 'vuln', 'enum', 'brute', 'shell', 'cmd', 'exploit', 'selftest'];
     $i = 1; $n = count($argv);
@@ -118,6 +122,7 @@ function parse_args(array $argv) {
         elseif ($a === '--pe-time') { $opts['pe_time'] = (int) ($argv[++$i] ?? 180); }
         elseif ($a === '--pe-alt') { $opts['pe_alt'] = true; }
         elseif ($a === '--ap-url') { $opts['ap_url'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--wpr-url') { $opts['wpr_url'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--json') { $opts['json'] = true; }
         elseif ($a === '--no-color') { $opts['color'] = false; }
         elseif ($a === '--debug') { $opts['debug'] = true; }

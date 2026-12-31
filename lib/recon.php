@@ -67,7 +67,7 @@ function probe_plugin_statics($slug) {
         'acf-extended'     => ['readme.txt', 'changelog.txt'],
         'the-events-calendar' => ['readme.txt', 'changelog.txt'],
         'activitypub'      => ['readme.txt'],
-        'gravityforms'     => ['readme.txt'],
+        'gravityforms'     => ['change_log.txt'],   // premium: gak ada readme.txt; versi di change_log.txt
         'wp-rocket'        => ['readme.txt'],
     ];
     return $map[$slug] ?? [];
@@ -87,6 +87,8 @@ function probe_plugin_files($slug) {
         'acf-extended'       => ['acf-extended.php'],
         'the-events-calendar' => ['the-events-calendar.php'],
         'activitypub'        => ['activitypub.php'],
+        'gravityforms'       => ['gravityforms.php'],
+        'wp-rocket'          => ['wp-rocket.php'],
     ];
     return $map[$slug] ?? [];
 }
@@ -120,10 +122,29 @@ function enum_plugins(Http $h, $homeBody) {
             // Stable tag di readme Forminator bisa basi (1.56.0 padahal isi 1.56.1) -> changelog teratas lebih akurat
             $version = $vm[1];
         }
+        if ($s === 'gravityforms' && $version === null) {
+            // Gravity Forms (premium): readme.txt gak ada; versi = heading pertama change_log.txt ("### 3.2.2 | 2026-11-05")
+            $gcl = bbhx_fetch_page($h, $h->u('/wp-content/plugins/gravityforms/change_log.txt'));
+            if ($gcl['code'] === 200 && preg_match('/^\s*#{1,6}\s*([0-9][0-9.]*)\s*\|/m', $gcl['body'], $gmm)) {
+                $version = trim($gmm[1]);
+            }
+        }
+        if ($s === 'wp-rocket' && $version === null) {
+            // WP Rocket: readme.txt gak ada; versi dari meta generator halaman frontend
+            // (<meta name="generator" content="WP Rocket 3.24.1" data-wpr-features="...">)
+            $hb = (string) $homeBody;
+            if (preg_match('/<meta[^>]+name=["\']generator["\'][^>]+content=["\']WP Rocket\s*([0-9][0-9.]*)/i', $hb, $wmm)) {
+                $version = $wmm[1];
+                $fileFound = true; // meta generator = plugin aktif render halaman -> bukti terpasang
+            } elseif (preg_match('/<meta[^>]+content=["\']WP Rocket\s*([0-9][0-9.]*)[^>]+name=["\']generator/i', $hb, $wmm)) {
+                $version = $wmm[1];
+                $fileFound = true;
+            }
+        }
         // 1) file statis (readme/changelog/license/release_log) -> non-404 = plugin terpasang
         foreach (probe_plugin_statics($s) as $rel) {
             if ($rel === 'readme.txt' && $readme) continue; // udah dicek di atas
-            $st = $h->request($h->u("/wp-content/plugins/$s/$rel"));
+            $st = bbhx_fetch_page($h, $h->u("/wp-content/plugins/$s/$rel"));
             if ($st['code'] !== 404) { $fileFound = true; break; }
         }
         // 2) file utama .php: dihitung TERPASANG hanya kalau code 200 (server nge-serve / nge-eksekusi .php).
@@ -297,6 +318,8 @@ function vuln_db() {
             ['slug' => 'acf-extended',     'max' => '0.9.1.1', 'title' => 'ACF Extended: form[render] callable -> call_user_func_array(wp_insert_user) = bikin admin unauth', 'cve' => 'CVE-2025-13486', 'type' => 'Auth Bypass -> RCE'],
             ['slug' => 'the-events-calendar', 'max' => '6.17.3', 'title' => 'The Events Calendar: komentar wp:legacy-widget -> gadget Lazy_Post_Collection (array_map callback) / callable "classes" -> wp_update_user reset admin unauth', 'cve' => 'CVE-2026-78006', 'type' => 'Comment -> Admin/RCE'],
             ['slug' => 'activitypub', 'max' => '9.4.3', 'title' => 'ActivityPub: komentar block activitypub/emoji -> remote media cache nyimpan file .php (Content-Disposition + nama 256 char bikin rename .webp gagal) unauth', 'cve' => 'CVE-2026-131965', 'type' => 'Comment -> Upload/RCE'],
+            ['slug' => 'gravityforms', 'max' => '3.2.1', 'title' => 'Gravity Forms: submit form/multifile unauth nulis file (polyglot image+PHP) ke uploads/gravity_forms/<form>-<wp_hash>/tmp+<y>/<m> dgn nama asli; >= 3.2.2 gate wp_check_filetype (mimes WP) bikin .php cuma lolos kalau site nambah upload_mimes', 'cve' => 'CVE-2026-19513', 'type' => 'Upload -> File write/RCE-ish'],
+            ['slug' => 'wp-rocket', 'max' => '3.24.1', 'title' => 'WP Rocket: beacon rocket_beacon (nopriv) simpan preload_fonts URL attacker -> Host Fonts Locally download CSS/font attacker -> nulis file ngikut path+ekstensi URL apa adanya (.php) = RCE unauth', 'cve' => 'CVE-2026-125812', 'type' => 'Beacon -> RCE'],
         ],
     ];
 }

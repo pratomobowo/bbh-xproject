@@ -149,11 +149,13 @@ function ap_kill($proc) {
     if (!is_resource($proc)) return;
     $st = @proc_get_status($proc);
     $pid = (int) ($st['pid'] ?? 0);
-    @proc_terminate($proc);
-    @proc_close($proc);
+    // Windows: taskkill /T HARUS sebelum proc_close — kalau parent (cmd) udah mati, anak php -S
+    // lepas dari tree & taskkill /T /PID parent gagal -> server orphan nyangkut di port.
     if (PHP_OS_FAMILY === 'Windows' && $pid > 0) {
         @exec('taskkill /F /T /PID ' . $pid . ' 2>nul');
     }
+    @proc_terminate($proc);
+    @proc_close($proc);
 }
 
 /**
