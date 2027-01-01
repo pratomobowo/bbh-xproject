@@ -18,7 +18,8 @@
  *   - eol_below        = cabang di bawah ini EOL -> dianggap rentan (tidak ada patch upstream)
  *   - unknown_at       = versi yang gak bisa diputuskan dari nomor doang (butuh BUILD / manual)
  *
- * Semua hit di sini INFORMASIONAL (belum ada modul exploit otomatis utk core/PHP/server di luar wp2shell).
+ * Semua hit di sini INFORMASIONAL (modul exploit lane ini: php2shell di lib/mod-php2shell.php;
+ * core 87902/119977, nginx HTTP/2, Apache mod_http2 belum ada modulnya).
  */
 
 /** normalisasi string versi -> "x.y.z" (null kalau gak ada angka versi) */
