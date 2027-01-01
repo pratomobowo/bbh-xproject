@@ -456,7 +456,8 @@ $h = new Http($url, $opts['timeout'], $opts['ua']);
 $action = $opts['action'];
 
 if (!$G['json']) {
-    if (!$interactive) fwrite(STDOUT, bbhx_banner(false));
+    // hybrid: launcher Python (bbhx.py) udah nyetak banner pembuka -> skip di sini
+    if (!$interactive && getenv('BBHX_NO_BANNER') === false) fwrite(STDOUT, bbhx_banner(false));
     if ($action !== 'selftest') {
         fwrite(STDOUT, col('  » ', 'R') . col('LANE ', 'ash') . col(strtoupper($opts['lane']), 'toxic')
             . col('  » ', 'R') . col('TARGET ', 'ash') . col($url, 'toxic')

@@ -11,6 +11,8 @@ Sejak **v3.10.0** bbhx punya dua **lane**: `wp` (WordPress: recon → vuln → s
 
 Sejak **v3.11.0** request HTTP bisa lewat **proxy** (`--proxy`, HTTP/HTTPS/SOCKS) dan **stealth** (`--stealth` / `--delay` / `--jitter` / `--rate` / `--rotate-ua`: jeda acak, batas rate, rotasi User-Agent + header browser), dan semua action dengan `--json` ngeluarin **satu dokumen JSON seragam** (`{tool, ok, action, lane, target, error, elapsed_ms, http, ...data}`) — termasuk yang gagal di tengah jalan / exit awal.
 
+> ⚠️ **Hybrid Python opener (branch `hybrid`)**: lapisan pembuka (banner, menu interaktif pilih lane, launcher) bisa jalan pakai Python 3 stdlib-only lewat `python bbhx.py` — tanpa argumen / cuma token lane (`wp` / `php2shell`) → menu di Python, lalu perintah diteruskan ke engine PHP (`bbhx.php` + `lib/*.php`) dengan `BBHX_NO_BANNER=1` biar banner gak dobel. Perintah CLI langsung (`python bbhx.py wp -u URL scan`, `--help`, `--json`, dll.) diteruskan apa adanya ke PHP. Engine action/exploit/payload/selftest tetap 100% PHP; `python bbhx.py selftest` = 70 cek yang sama. Butuh `php` di PATH (atau set `BBHX_PHP=/path/ke/php`).
+>
 > ⚠️ **Disclaimer legal**
 > Tool ini cuma buat **edukasi** dan **pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites** (lab lokal, CTF, bug bounty dengan scope jelas, atau engagement pentest resmi).
 > Nyoba akses, upload shell, atau jalanin command ke server orang lain tanpa izin itu **ilegal** (di Indonesia: UU ITE). Risiko sepenuhnya tanggung jawab lo.
@@ -424,7 +426,8 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Requirement
 
-- PHP **8.1+** CLI (dites di PHP 8.2.12)
+- PHP **8.1+** CLI (dites di PHP 8.2.12) — **wajib**, semua action/exploit jalan di engine PHP
+- Python **3.8+** (dites di 3.12.9) — **opsional**, cuma buat launcher/opening `bbhx.py` (stdlib saja, gak butuh `pip install`)
 - Extension: `curl`, `openssl`, `zip`, `simplexml`
 - OS: Windows / Linux / macOS
 - Buat target: WordPress apa aja di lab/target yang lo punya izin
@@ -465,6 +468,12 @@ php bbhx.php                                       # menu interaktif: pilih lane
 php bbhx.php wp -u <url-target> [action] [options] # lane WordPress
 php bbhx.php php2shell -u <url-target> [options]   # lane PHP2SHELL (CVE-2026-109618/109619)
 php bbhx.php -u <url-target> [action] [options]    # kompatibel lama (lane auto)
+
+# hybrid: pembuka pakai Python (menu di Python -> diterusin ke engine PHP)
+python bbhx.py                                     # menu interaktif Python
+python bbhx.py wp                                  # menu lane wp
+python bbhx.py wp -u <url-target> scan             # CLI langsung diterusin ke PHP
+python bbhx.py selftest                            # 70 cek selftest engine PHP
 ```
 
 - `action` default = `scan` (lane `wp`) / `php2shell` (lane `php2shell`).
@@ -1217,6 +1226,8 @@ Sejak **v2.5.0** koden di-split (sebelumnya monolith `bbhx.php` ~2567 baris):
 
 ```
 bbhx/
+├─ bbhx.py             # hybrid (opsional): launcher Python — banner + menu interaktif lane, lalu exec engine PHP (BBHX_NO_BANNER=1)
+├─ bbhxlib/            # hybrid (opsional): core.py (tema output, stdlib-only) + menu.py (port lib/menu.php) + __init__.py
 ├─ bbhx.php            # entry: globals + require lib/*.php + parse args + lane token (wp|php2shell) + menu interaktif + dispatch
 ├─ lib/
 │  ├─ core.php         # helper, tema output blood & neon (banner skull, kotak alert, col 256), class Http, state/verify, page helper
