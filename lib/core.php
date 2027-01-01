@@ -51,10 +51,19 @@ function col($s, $c) {
     return "\033[" . $code . 'm' . $s . "\033[0m";
 }
 function say($tag, $msg, $c = 'w') { global $G; if ($G['json']) return; fwrite(STDOUT, $tag . ' ' . col($msg, $c) . PHP_EOL); }
-function ok($m)   { say(col('  [+]', 'g'), $m, 'toxic'); }
+function ok($m) {
+    global $G;
+    if (!empty($G['selftest_active'])) $G['selftest']['checks'][] = ['ok' => true, 'msg' => (string) $m];
+    say(col('  [+]', 'g'), $m, 'toxic');
+}
 function info($m) { say(col('  [*]', 'c'), $m, 'bone'); }
 function warn($m) { say(col('  [!]', 'y'), $m, 'y'); }
-function bad($m)  { say(col('  [-]', 'r'), $m, 'r'); }
+function bad($m) {
+    global $G;
+    $G['last_bad'] = (string) $m;
+    if (!empty($G['selftest_active'])) $G['selftest']['checks'][] = ['ok' => false, 'msg' => (string) $m];
+    say(col('  [-]', 'r'), $m, 'r');
+}
 function dim($m)  { say(col('    ·', 'ash'), $m, 'br'); }
 function dbg($m)  { global $G; if ($G['debug']) fwrite(STDERR, col('[dbg] ' . $m, 'br') . PHP_EOL); }
 
@@ -146,20 +155,303 @@ function bbhx_box($title, array $rows = [], $c = 'g') {
     fwrite(STDOUT, bbhx_box_text($title, $rows, $c));
 }
 
+// ------------------------------------------------------------------ stealth & proxy (--proxy, --stealth, --delay, --jitter, --rate, --rotate-ua)
+/** pool User-Agent realistis buat rotasi (--rotate-ua / --stealth). */
+function bbhx_ua_pool() {
+    return [
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:127.0) Gecko/20100101 Firefox/127.0',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0',
+    ];
+}
+
+/** header browser-like tambahan (--stealth). */
+function bbhx_stealth_headers() {
+    return [
+        'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language: en-US,en;q=0.9',
+        'Upgrade-Insecure-Requests: 1',
+    ];
+}
+
+/** normalisasi --proxy: 'host:port' -> 'http://host:port'; dukung http/https/socks4/socks4a/socks5/socks5h; null kalau invalid. */
+function bbhx_proxy_norm($proxy) {
+    $proxy = trim((string) $proxy);
+    if ($proxy === '') return null;
+    if (!preg_match('#^[a-z][a-z0-9+.-]*://#i', $proxy)) $proxy = 'http://' . $proxy;
+    $p = @parse_url($proxy);
+    if (!is_array($p) || empty($p['host']) || empty($p['port'])) return null;
+    $scheme = strtolower($p['scheme'] ?? '');
+    if (!in_array($scheme, ['http', 'https', 'socks4', 'socks4a', 'socks5', 'socks5h'], true)) return null;
+    $port = (int) $p['port'];
+    if ($port < 1 || $port > 65535) return null;
+    return $proxy;
+}
+
+/** pasang proxy ke handle curl (dipakai Http::request + probe target mod-pe). */
+function bbhx_curl_proxy($ch, $proxy) {
+    $norm = bbhx_proxy_norm($proxy);
+    if ($norm === null) return false;
+    $p = parse_url($norm);
+    $scheme = strtolower($p['scheme']);
+    $types = [
+        'http' => CURLPROXY_HTTP,
+        'https' => defined('CURLPROXY_HTTPS') ? CURLPROXY_HTTPS : CURLPROXY_HTTP,
+        'socks4' => CURLPROXY_SOCKS4,
+        'socks4a' => CURLPROXY_SOCKS4A,
+        'socks5' => CURLPROXY_SOCKS5,
+        'socks5h' => defined('CURLPROXY_SOCKS5_HOSTNAME') ? CURLPROXY_SOCKS5_HOSTNAME : CURLPROXY_SOCKS5,
+    ];
+    curl_setopt($ch, CURLOPT_PROXY, $norm);
+    curl_setopt($ch, CURLOPT_NOPROXY, ''); // user minta --proxy eksplisit: jangan biarkan env NO_PROXY (mis. 127.0.0.1) membypass proxy
+    if (isset($types[$scheme])) curl_setopt($ch, CURLOPT_PROXYTYPE, $types[$scheme]);
+    if (isset($p['user']) && $p['user'] !== '') {
+        curl_setopt($ch, CURLOPT_PROXYUSERPWD, urldecode($p['user']) . ':' . urldecode($p['pass'] ?? ''));
+    }
+    return true;
+}
+
+/** opsi CLI -> konfigurasi Http ($G['http']): proxy + delay/jitter/rate + rotasi UA + header browser. */
+function bbhx_stealth_cfg(array $opts) {
+    $preset = !empty($opts['stealth']);
+    $cfg = [
+        'proxy' => (!empty($opts['proxy']) ? bbhx_proxy_norm($opts['proxy']) : null),
+        'delay_ms' => $preset ? 60 : 0,
+        'jitter_ms' => $preset ? 300 : 0,
+        'rate' => 0,
+        'rotate_ua' => $preset,
+        'headers' => $preset,
+        'ua' => (string) ($opts['ua'] ?? ''),
+    ];
+    if (isset($opts['delay']) && $opts['delay'] !== null) $cfg['delay_ms'] = max(0, (int) $opts['delay']);
+    if (isset($opts['jitter']) && $opts['jitter'] !== null) $cfg['jitter_ms'] = max(0, (int) $opts['jitter']);
+    if (isset($opts['rate']) && $opts['rate'] !== null) $cfg['rate'] = max(0, (int) $opts['rate']);
+    if (!empty($opts['rotate_ua'])) $cfg['rotate_ua'] = true;
+    return $cfg;
+}
+
+/** hitung jeda (ms) sebelum request berikutnya: delay + jitter*rand + rate limit (min interval 1000/rate ms). */
+function bbhx_stealth_wait_ms(array $cfg, $rand01 = null, $last_ago_ms = null) {
+    $delay = max(0, (int) ($cfg['delay_ms'] ?? 0));
+    $jitter = max(0, (int) ($cfg['jitter_ms'] ?? 0));
+    $rate = max(0, (int) ($cfg['rate'] ?? 0));
+    if ($rand01 === null) $rand01 = mt_rand() / mt_getrandmax();
+    $r = max(0.0, min(1.0, (float) $rand01));
+    $wait = $delay + (int) round($jitter * $r);
+    if ($rate > 0) {
+        $min = 1000.0 / $rate;
+        if ($last_ago_ms !== null && $last_ago_ms < $min) {
+            $wait = max($wait, (int) ceil($min - $last_ago_ms));
+        }
+    }
+    return (int) $wait;
+}
+
+/** proxy buat ditampilin (password disamarkan). */
+function bbhx_stealth_mask_proxy($proxy) {
+    $proxy = (string) $proxy;
+    if ($proxy === '') return null;
+    if (preg_match('#^([a-z0-9]+://)([^/@:]+):([^/@]*)@(.+)$#i', $proxy, $m)) {
+        return $m[1] . $m[2] . ':***@' . $m[4];
+    }
+    return $proxy;
+}
+
+/** ringkasan satu baris konfigurasi stealth ("" kalau gak ada yang aktif). */
+function bbhx_http_summary(array $cfg) {
+    $p = [];
+    if (!empty($cfg['proxy'])) $p[] = 'proxy ' . bbhx_stealth_mask_proxy($cfg['proxy']);
+    if (!empty($cfg['delay_ms'])) $p[] = 'delay ' . (int) $cfg['delay_ms'] . 'ms';
+    if (!empty($cfg['jitter_ms'])) $p[] = 'jitter ' . (int) $cfg['jitter_ms'] . 'ms';
+    if (!empty($cfg['rate'])) $p[] = 'rate ' . (int) $cfg['rate'] . '/s';
+    if (!empty($cfg['rotate_ua'])) $p[] = 'rotate-ua';
+    if (!empty($cfg['headers'])) $p[] = 'browser-headers';
+    return implode(' · ', $p);
+}
+
+/** bagian "http" buat JSON (seragam di semua action). */
+function bbhx_http_json(array $cfg) {
+    return [
+        'proxy' => !empty($cfg['proxy']) ? bbhx_stealth_mask_proxy($cfg['proxy']) : null,
+        'delay_ms' => (int) ($cfg['delay_ms'] ?? 0),
+        'jitter_ms' => (int) ($cfg['jitter_ms'] ?? 0),
+        'rate' => (int) ($cfg['rate'] ?? 0),
+        'rotate_ua' => !empty($cfg['rotate_ua']),
+        'headers' => !empty($cfg['headers']),
+    ];
+}
+
+// ------------------------------------------------------------------ JSON seragam (semua action)
+/** key data yang nentuin sukses per action (null = action read-only, sukses kalau gak fatal). */
+function bbhx_json_action_key($action) {
+    static $map = [
+        'scan' => null, 'vuln' => 'vuln_hits', 'enum' => 'plugins', 'brute' => 'brute_hits',
+        'shell' => 'shell', 'cmd' => 'cmd', 'panel' => 'panel', 'info' => 'shell_info',
+        'ls' => 'ls', 'pull' => 'pull', 'push' => 'push', 'sql' => 'sql', 'dump' => 'dump',
+        'wpadmin' => 'wpadmin', 'wpusers' => 'wpusers', 'wpuserdel' => 'wpuserdel',
+        'wpplugins' => 'wpplugins', 'wpplugin' => 'wpplugin', 'wpthemes' => 'wpthemes',
+        'wpposts' => 'wpposts', 'wppost' => 'wppost', 'wpconfig' => 'wpconfig', 'wpcli' => 'wpcli',
+        'upgrade' => 'upgrade', 'ics' => 'ics_inject', 'hfe' => 'hfe', 'stack' => 'stack',
+        'php2shell' => 'php2shell', 'auto' => 'auto', 'exploit' => 'auto', 'selftest' => 'selftest',
+    ];
+    return array_key_exists($action, $map) ? $map[$action] : null;
+}
+
+/** tentuin ok=true/false dari data yang sudah di-record (+ flag fail dari catch/validasi). */
+function bbhx_json_is_ok($action, array $data, $lastBad = null) {
+    global $G;
+    if (!empty($G['json_ctx']['fail'])) return false;
+    // target gak bisa dihubungi (HTTP code 0): scan/vuln/enum/stack dianggap gagal walau struktur data terbentuk
+    if (in_array($action, ['scan', 'vuln', 'enum', 'stack'], true)
+        && array_key_exists('home_code', $data) && (int) $data['home_code'] === 0) return false;
+    $key = bbhx_json_action_key($action);
+    if ($key === null) return true;
+    if (array_key_exists($key, $data)) {
+        $v = $data[$key];
+        if ($v === null) return false;
+        if (is_array($v) && array_key_exists('ok', $v)) return (bool) $v['ok'];
+        if ($action === 'brute') return !empty($v);
+        if ($action === 'auto' || $action === 'exploit') {
+            if (!empty($v['dry_run'])) return true;
+            if (!empty($v['shell'])) return true;
+            return (isset($v['ics_inject']['status']) && $v['ics_inject']['status'] === 'ok');
+        }
+        return true;
+    }
+    // key belum sempat di-record (mis. cmd tanpa --cmd, ics patched): gagal kalau ada bad() terakhir
+    return $lastBad === null;
+}
+
+/** tandai JSON gagal (dipakai catch fatal / validasi awal); exit tetap di caller. */
+function bbhx_json_fail($msg) {
+    global $G;
+    if (!isset($G['json_ctx']) || !is_array($G['json_ctx'])) $G['json_ctx'] = [];
+    $G['json_ctx']['fail'] = true;
+    $G['json_ctx']['error'] = (string) $msg;
+}
+
+/** susun dokumen JSON final: field seragam (tool, ok, action, lane, target, error, elapsed_ms, http) + data action. */
+function bbhx_json_finalize() {
+    global $G;
+    $ctx = (isset($G['json_ctx']) && is_array($G['json_ctx'])) ? $G['json_ctx'] : [];
+    $data = (isset($G['data']) && is_array($G['data'])) ? $G['data'] : [];
+    $action = (string) ($ctx['action'] ?? '');
+    $lastBad = $G['last_bad'] ?? null;
+    $ok = bbhx_json_is_ok($action, $data, $lastBad);
+    $err = $ctx['error'] ?? null;
+    if ($ok) {
+        $err = null;
+    } elseif ($err === null) {
+        $key = bbhx_json_action_key($action);
+        if ($key !== null && isset($data[$key]) && is_array($data[$key]) && !empty($data[$key]['error'])) {
+            $err = (string) $data[$key]['error'];
+        } elseif ($lastBad !== null) {
+            $err = (string) $lastBad;
+        } elseif (isset($data['home_code']) && (int) $data['home_code'] === 0) {
+            $le = (string) ($G['http_last_error'] ?? '');
+            $err = 'target tidak bisa dihubungi' . ($le !== '' ? ': ' . $le : ' (HTTP code 0)');
+        }
+    }
+    $http = (isset($G['http']) && is_array($G['http'])) ? $G['http'] : [];
+    $out = [
+        'tool' => $data['tool'] ?? ['name' => 'bbhx', 'version' => BBHX_VERSION],
+        'ok' => $ok,
+        'action' => $action,
+        'lane' => $ctx['lane'] ?? null,
+        'target' => $data['target'] ?? ($ctx['target'] ?? null),
+        'error' => $err,
+        'elapsed_ms' => isset($G['t_start']) ? (int) round((microtime(true) - $G['t_start']) * 1000) : 0,
+        'http' => bbhx_http_json($http),
+    ];
+    foreach ($data as $k => $v) {
+        if (!array_key_exists($k, $out)) $out[$k] = $v;
+    }
+    return $out;
+}
+
+/** cetak JSON sekali (idempotent; dipanggil di akhir main + register_shutdown_function buat exit() awal). */
+function bbhx_json_emit() {
+    global $G;
+    if (empty($G['json']) || !empty($G['json_emitted'])) return;
+    $G['json_emitted'] = true;
+    fwrite(STDOUT, json_encode(bbhx_json_finalize(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL);
+}
+
 // ------------------------------------------------------------------ HTTP
 class Http {
     public $base;
     public $cookieFile;
     public $ua;
     public $timeout;
+    public $proxy = null;
+    public $delay_ms = 0;
+    public $jitter_ms = 0;
+    public $rate = 0;
+    public $rotate_ua = false;
+    public $ua_pool = [];
+    public $extra_headers = [];
+    private $last_req_at = 0.0;
 
     public function __construct($base, $timeout = 20, $ua = '') {
+        global $G;
         $this->base = rtrim($base, '/');
         $this->timeout = max(5, (int) $timeout);
-        $this->ua = $ua !== '' ? $ua
-            : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+        $cfg = (isset($G['http']) && is_array($G['http'])) ? $G['http'] : [];
+        $this->proxy = !empty($cfg['proxy']) ? (string) $cfg['proxy'] : null;
+        $this->delay_ms = max(0, (int) ($cfg['delay_ms'] ?? 0));
+        $this->jitter_ms = max(0, (int) ($cfg['jitter_ms'] ?? 0));
+        $this->rate = max(0, (int) ($cfg['rate'] ?? 0));
+        $this->rotate_ua = !empty($cfg['rotate_ua']);
+        $this->ua_pool = bbhx_ua_pool();
+        $this->extra_headers = !empty($cfg['headers']) ? bbhx_stealth_headers() : [];
+        $fixed = $ua !== '' ? $ua : (string) ($cfg['ua'] ?? '');
+        if ($fixed !== '') {
+            $this->ua = $fixed;
+            $this->rotate_ua = false; // --ua eksplisit menang atas rotasi
+        } elseif ($this->rotate_ua) {
+            $this->ua = $this->pick_ua();
+        } else {
+            $this->ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+        }
         $this->cookieFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bbhx_' . md5($this->base) . '.jar';
         @unlink($this->cookieFile);
+    }
+
+    /** UA buat request berikutnya (acak dari pool kalau --rotate-ua / --stealth). */
+    public function pick_ua() {
+        if ($this->rotate_ua && $this->ua_pool) return $this->ua_pool[array_rand($this->ua_pool)];
+        return $this->ua;
+    }
+
+    /** jeda antar request: delay + jitter + rate limit (min interval). */
+    public function throttle() {
+        $ago = $this->last_req_at > 0 ? (microtime(true) - $this->last_req_at) * 1000 : null;
+        $wait = bbhx_stealth_wait_ms([
+            'delay_ms' => $this->delay_ms, 'jitter_ms' => $this->jitter_ms, 'rate' => $this->rate,
+        ], mt_rand() / mt_getrandmax(), $ago);
+        if ($wait > 0) usleep($wait * 1000);
+        $this->last_req_at = microtime(true);
+    }
+
+    /** pasang proxy (+ UA + header stealth) ke handle curl; $headers = header request user (digabung, bukan ditimpa). */
+    public function apply_curl($ch, $headers = null) {
+        if ($this->proxy !== null && $this->proxy !== '') bbhx_curl_proxy($ch, $this->proxy);
+        if ($headers !== null) {
+            $req = is_array($headers) ? $headers : [];
+            if ($this->extra_headers) {
+                $have = [];
+                foreach ($req as $hh) $have[strtolower(trim(explode(':', (string) $hh, 2)[0]))] = true;
+                foreach ($this->extra_headers as $eh) {
+                    $nm = strtolower(trim(explode(':', $eh, 2)[0]));
+                    if (!isset($have[$nm])) { $req[] = $eh; $have[$nm] = true; }
+                }
+            }
+            curl_setopt($ch, CURLOPT_HTTPHEADER, array_values(array_filter($req)));
+        }
     }
 
     public function u($path) { return $this->base . '/' . ltrim((string) $path, '/'); }
@@ -195,6 +487,8 @@ class Http {
     }
 
     public function request($url, $post = null, $files = null, $headers = []) {
+        global $G;
+        $this->throttle();
         $ch = curl_init();
         $hdrs = [];
         curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $h) use (&$hdrs) {
@@ -209,14 +503,14 @@ class Http {
             CURLOPT_MAXREDIRS      => 10,
             CURLOPT_TIMEOUT        => $this->timeout,
             CURLOPT_CONNECTTIMEOUT => min(10, $this->timeout),
-            CURLOPT_USERAGENT      => $this->ua,
+            CURLOPT_USERAGENT      => $this->pick_ua(),
             CURLOPT_COOKIEJAR      => $this->cookieFile,
             CURLOPT_COOKIEFILE     => $this->cookieFile,
             CURLOPT_ENCODING       => '',
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => 0,
-            CURLOPT_HTTPHEADER     => array_values(array_filter($headers)),
         ]);
+        $this->apply_curl($ch, $headers);
         if ($post !== null) {
             curl_setopt($ch, CURLOPT_POST, true);
             curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
@@ -233,6 +527,7 @@ class Http {
         $err    = curl_error($ch);
         curl_close($ch);
         if ($resp === false) {
+            $G['http_last_error'] = $err;
             dbg("curl error: $err ($url)");
             return ['code' => 0, 'body' => '', 'headers' => $hdrs, 'url' => $effUrl ?: $url, 'error' => $err, 't0' => $t0, 't1' => $t1, 'time' => $t1 - $t0];
         }

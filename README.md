@@ -1,6 +1,6 @@
 # bbhx — WordPress Exploit Toolkit + php2shell
 
-**Versi:** `3.10.0`
+**Versi:** `3.11.0`
 **Bahasa:** PHP 8.1+ (CLI, multi-file: `bbhx.php` + `lib/*.php`)
 **Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar, tema NasaTheme mock, HFE 2.9.6, stack fingerprint); Docker `php:8.4.26-apache` (php2shell: RCE terkonfirmasi via chain penuh — prefork 150 + single worker, 8/8 container fresh)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command / panel web
@@ -8,6 +8,8 @@
 `bbhx` itu tool CLI buat ngetes keamanan WordPress: recon → cari vuln → dapetin akses (lewat plugin rentan tanpa kredensial, brute force, atau kredensial valid) → pasang webshell PHP (`?bbhx=<command>`; sejak **v3.1.0** shell-nya = **bbhx shell v4**: exec engine + bypass `disable_functions` (pcntl_exec/FFI/COM/LD_PRELOAD) + file manager + DB/dump + PHP eval + aksi WP lengkap (`wpadmin`/`wpplugins`/`wpplugin`/`wpthemes`/`wpposts`/`wppost`/`wpusers`/`wpuserdel`/`wpconfig`/`wpcli`) + panel web ber-kunci `?bbhx=panel&k=<key>` dengan tab WordPress, plus action `upgrade` buat naikin shell lama ke v4) → eksekusi command di server. Sejak **v2.5.0** kodenya di-split: `bbhx.php` cuma entry point (args + dispatch), logic-nya pecah jadi module-module di folder `lib/` biar gak pusing baca satu file raksasa.
 
 Sejak **v3.10.0** bbhx punya dua **lane**: `wp` (WordPress: recon → vuln → shell → admin → cmd) dan `php2shell` (PHP core unauth RCE CVE-2026-109618 / CVE-2026-109619). Jalanin `php bbhx.php` tanpa argumen → menu interaktif buat pilih lane; atau langsung `php bbhx.php wp -u URL ...` / `php bbhx.php php2shell -u URL ...`. Perintah lama (`php bbhx.php -u URL php2shell ...` / `-u URL scan`) tetap jalan.
+
+Sejak **v3.11.0** request HTTP bisa lewat **proxy** (`--proxy`, HTTP/HTTPS/SOCKS) dan **stealth** (`--stealth` / `--delay` / `--jitter` / `--rate` / `--rotate-ua`: jeda acak, batas rate, rotasi User-Agent + header browser), dan semua action dengan `--json` ngeluarin **satu dokumen JSON seragam** (`{tool, ok, action, lane, target, error, elapsed_ms, http, ...data}`) — termasuk yang gagal di tengah jalan / exit awal.
 
 > ⚠️ **Disclaimer legal**
 > Tool ini cuma buat **edukasi** dan **pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites** (lab lokal, CTF, bug bounty dengan scope jelas, atau engagement pentest resmi).
@@ -25,7 +27,19 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v3.10.0 (rilis terakhir) — UI lane: menu interaktif pilih `wp` / `php2shell` + CLI lane
+### v3.11.0 (rilis terakhir) — proxy + stealth (jitter/UA rotasi/rate) + JSON seragam semua action
+
+- **Proxy** (`--proxy URL`): semua request yang lewat class `Http` dikirim via `CURLOPT_PROXY` + `CURLOPT_PROXYTYPE` (dukung `http://`, `https://`, `socks4://`, `socks4a://`, `socks5://`, `socks5h://`; `host:port` tanpa skema otomatis dianggep `http://`). Kredensial `user:pass@host:port` dipasang ke `CURLOPT_PROXYUSERPWD` dan **dimask** (`user:***@host`) di output/JSON. `CURLOPT_NOPROXY` di-set kosong supaya env `NO_PROXY` lokal (mis. `127.0.0.1`) gak diam-diam mem-bypass proxy yang diminta eksplisit. Proxy invalid ditolak sebelum request (exit 1). Catatan jujur: proxy berlaku buat modul yang lewat `Http` (lane `wp`, `stack`, deteksi WP awal di lane `php2shell`); chain php2shell (OOM/leak/RCE) pakai socket mentah langsung ke target — kalau `--proxy` dipakai di `php2shell`, bbhx kasih warning.
+- **Stealth**:
+  - `--stealth` = preset `--delay 60 --jitter 300 --rotate-ua` + header browser (`Accept`, `Accept-Language: en-US,en;q=0.9`, `Upgrade-Insecure-Requests`).
+  - `--delay MS` (jeda tetap antar request), `--jitter MS` (tambahan acak `0..MS` ms), `--rate N` (maksimal N request/detik → min interval `1000/N` ms). Dihitung di `Http::throttle()` sebelum tiap `curl_exec()`.
+  - `--rotate-ua`: User-Agent acak dari pool 7 UA realistis (Chrome/Edge/Firefox/Safari di Windows/macOS/Linux) tiap request; `--ua` eksplisit menang atas rotasi. Header stealth digabung tanpa menimpa header yang sudah di-set pemanggil (`Http::apply_curl()`); probe timing `mod-pe` juga ikut proxy/UA pool.
+  - Kalau aktif, mode teks nampilin baris `» NET proxy http://... · delay 60ms · jitter 300ms · rotate-ua · browser-headers`; JSON punya blok `http`.
+- **JSON seragam** (`--json`): output = satu dokumen dengan field wajib `tool`, `ok`, `action`, `lane`, `target`, `error`, `elapsed_ms`, `http` (`proxy`/`delay_ms`/`jitter_ms`/`rate`/`rotate_ua`/`headers`), lalu key data action apa adanya (`home_code`, `plugins`, `php2shell`, `selftest`, ...). Diemit lewat `register_shutdown_function` → **exit awal mana pun tetap ngeluarin JSON** (validasi `--cmd` kosong, `panel`/`info` tanpa shell, lane error, proxy invalid, URL wajib, `Throwable` fatal). `ok` diinfer dari key sukses action (`panel`, `shell_info`, `php2shell.ok`, `auto` shell/ics, `brute_hits` non-kosong, `selftest.ok`, dll.); `scan`/`vuln`/`enum`/`stack` dengan `home_code 0` (target gak bisa dihubungi) = `ok=false` + `error` berisi pesan curl. Kontrak exit: `--json` dengan `ok=false` → exit 1. Log debug tetap ke stderr; stdout cuma JSON.
+- **Selftest** 70 cek hijau (+2: `stealth/proxy` — parsing opsi, preset/override, validasi + mask proxy http/socks5, rumus jeda delay+jitter+rate, isi properti `Http`; `json seragam` — field wajib di semua dokumen, infer `ok`/`error` untuk sukses/gagal/exit awal/`home_code 0`, blok `http`).
+- **Tes nyata** (Windows PHP 8.2.12, target dummy `127.0.0.1:18099` + proxy logging `127.0.0.1:18098`): `stack --proxy` → 7/7 request tercatat lewat proxy (UA default); `stack --stealth --proxy` → 7/7 request bawa `Accept-Language: en-US,en;q=0.9`, 5–6 UA berbeda, elapsed ~1.4–1.8 dtk; `--rotate-ua --delay 100` tanpa proxy → elapsed ~0.8 dtk buat 7 request; proxy mati → JSON `ok=false`, `error: "target tidak bisa dihubungi: Failed to connect to 127.0.0.1 port 18097 ..."`, exit 1; `cmd` tanpa `--cmd` / tanpa URL / lane error / proxy invalid → JSON valid + exit 1; `selftest --json` → JSON valid `ok=true` total 70 failed 0.
+
+### v3.10.0 — UI lane: menu interaktif pilih `wp` / `php2shell` + CLI lane
 
 - **Dua lane resmi**: `wp` (WordPress Exploit Toolkit: scan, vuln, enum, stack, brute, shell, cmd, panel, ..., auto/exploit) dan `php2shell` (PHP core unauth RCE CVE-2026-109618 / CVE-2026-109619 — gate stack + chain A1/B1/A2/B2 + proof). Brand tetap **bbhx**; tagline banner jadi `W O R D P R E S S  /  P H P 2 S H E L L  T O O L K I T` dan baris startup nampilin `» LANE <wp|PHP2SHELL>  » TARGET <url>  » ACTION <action>`.
 - **Menu interaktif** (`lib/menu.php`, `bbhx_interactive()`): `php bbhx.php` tanpa argumen (atau cuma `--no-color`/`--debug`, atau cuma token lane `php bbhx.php wp` / `php bbhx.php php2shell`) → banner + kotak `PILIH LANE`:
@@ -63,7 +77,7 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 - **Opsi**: `--profile NAMA` (default auto dari versi PHP + Apache), `--workers N` (default 150; 1 = tanpa pin), `--retries N` (default 3), `--probe` (berhenti setelah leak, tanpa A2/B2), `--cmd CMD` (default `id`; maks **200 byte**, tanpa NUL), `--fetch URL` (bukti eksekusi; relatif/absolut), `--zif-offset/--dtor-offset/--htdata-offset HEX` (override kalibrasi manual, ditandai di output), `--force` (jalankan walau gate bilang safe). Tanpa `--fetch`: status `ok=false` + warning **blind** (gak pernah klaim sukses tanpa bukti). Command max 200 byte, butuh PHP CLI 64-bit (`PHP_INT_SIZE >= 8`).
 - **Katalog `p2s_catalog()`** (info, belum didukung): 9 build godylockz — `production` cuma 8.4.26 mod_php trixie; `legacy` (8.3.35, 8.4.25, 8.4.26 bookworm, 8.5.11, php-lab) belum di-port; `8.3.33` leak-only; `fpm` (7.4.33, 8.4.26-fpm) butuh `session.upload_progress.cleanup=Off` dan belum didukung. Profil yang gak cocok ditolak dengan daftar katalog (`p2s_catalog_for_version()`).
 - **Batasan**: cuma Apache **mod_php prefork** amd64 + build exact (offset beda = salah alamat → biasanya crash worker, bukan RCE); FPM / threaded MPM / cli-server / aarch64 / legacy belum didukung. Langkah leak **deterministik** selama bentuk request sama dengan referensi (bukti lab di bawah); kalau leak/delta/proof gak lolos, modul retry penuh dan jujur lapor gagal (`ok=false`, exit 1) setelah `--retries`.
-- **Selftest** (waktu rilis v3.9.0: 66 cek hijau; sekarang 68 — +2 cek lane/menu di v3.10.0) (+9: `vuln: php2shell` gate DB versi; `p2s_gate`; `p2s_pick_profile` auto 8.4.26+apache → production, nginx/8.4.27 ditolak; `p2s catalog`; `p2s_target`; `p2s_build_ht` + `p2s_spray` layout offset; `p2s_forge_fill`; `p2s A2/B2 builders` 997/998 part + nest_name cocok; `p2s_parse_leak` sintetis 50×dtor + 100 id + 87 main + decoy → main tunggal, cookie invalid/zero ditolak, plus kasus pointer 0x79.. ala WSL2 `mmap_rnd_bits=32`).
+- **Selftest** (waktu rilis v3.9.0: 66 cek hijau; sekarang 70 — +2 cek lane/menu di v3.10.0, +2 cek stealth/proxy & JSON seragam di v3.11.0) (+9: `vuln: php2shell` gate DB versi; `p2s_gate`; `p2s_pick_profile` auto 8.4.26+apache → production, nginx/8.4.27 ditolak; `p2s catalog`; `p2s_target`; `p2s_build_ht` + `p2s_spray` layout offset; `p2s_forge_fill`; `p2s A2/B2 builders` 997/998 part + nest_name cocok; `p2s_parse_leak` sintetis 50×dtor + 100 id + 87 main + decoy → main tunggal, cookie invalid/zero ditolak, plus kasus pointer 0x79.. ala WSL2 `mmap_rnd_bits=32`).
 - **Tes lab Linux** (WSL2 Docker `php:8.4.26-apache` stock, port 18110, `display_errors=Off`, 128M, prefork 150; kernel WSL2 `mmap_rnd_bits=32` → pointer heap/libphp jatuh di 0x72..–0x7f..):
   - single-worker (`--workers 1`): `--cmd "id>/var/www/html/p1" --fetch /p1` → **RCE terkonfirmasi**, proof `uid=33(www-data) gid=33(www-data) groups=33(www-data)`.
   - official prefork 150 (`--workers 150`, pin 149 holder): **full chain sukses** — fresh container run pertama 1/1, run kedua di container+worker yang sama 1/1 (alamat `main`/`libphp` sama), `--probe` 1/1 (leak ok, tanpa A2/B2), `--json` 1/1; loop **8/8 container fresh** sukses di percobaan pertama (`decoded=819208 B`, `zval_ptr_dtor` 1095×, bucket 7495 / 1095 / 87 / 79, delta valid; alamat ASLR bervariasi 0x72d…–0x7f7c…).
@@ -459,6 +473,7 @@ php bbhx.php -u <url-target> [action] [options]    # kompatibel lama (lane auto)
 - Tanpa `http://` / `https://`, URL otomatis dikasih `http://`.
 - `-u` wajib kecuali `selftest` / `--help` / menu interaktif.
 - Lane gak bisa dicampur: `wp ... php2shell` atau action WP (`scan`) di lane `php2shell` ditolak (exit 1) dengan contoh yang benar. Bentuk lama `php bbhx.php -u URL php2shell ...` tetap jalan.
+- `--json` = satu dokumen JSON seragam `{tool, ok, action, lane, target, error, elapsed_ms, http, ...data}` (selalu keluar walau action gagal/exit awal; `ok=false` → exit 1). `--proxy URL` + `--stealth`/`--delay`/`--jitter`/`--rate`/`--rotate-ua` buat request lewat `Http` (lane `wp`/`stack`; chain `php2shell` pakai socket mentah, proxy gak kepakai).
 
 Alur paling umum (lane wp, full auto — scan sampai inject + command):
 
@@ -580,7 +595,13 @@ Token lane `wp` / `php2shell` boleh ditaruh sebelum atau sesudah opsi (mis. `php
 | `--shell-name N` | Nama file webshell (default `bbhx.php`). |
 | `--shell-url URL` | Paksa pakai shell tertentu (skip cache / pencarian). |
 | `--timeout N` | Timeout HTTP per request, detik (default 20). |
-| `--ua STRING` | Custom User-Agent. |
+| `--ua STRING` | Custom User-Agent (menang atas `--rotate-ua`). |
+| `--proxy URL` | Kirim semua request target via proxy: `http://host:port`, `socks5://host:port`, `socks5h://`, `socks4://`, `socks4a://`, `https://`, boleh `http://user:pass@host:port`. `host:port` tanpa skema = `http://`. Berlaku utk modul yang lewat `Http` (lane `wp`, `stack`, deteksi awal `php2shell`); chain php2shell (socket mentah) tidak lewat proxy. |
+| `--stealth` | Preset stealth: `--delay 60` + `--jitter 300` + `--rotate-ua` + header browser (`Accept`, `Accept-Language`, `Upgrade-Insecure-Requests`). |
+| `--delay MS` | Jeda tetap antar request HTTP dalam ms (default 0). |
+| `--jitter MS` | Tambahan jeda acak `0..MS` ms tiap request (default 0). |
+| `--rate N` | Batas maksimal `N` request/detik (min interval `1000/N` ms; 0 = off). |
+| `--rotate-ua` | Ganti User-Agent acak dari pool 7 UA browser tiap request. |
 | `--pe-max N` | Batas probe timing brute-force buat nyari nama file Elementor Forms (default `150000`). |
 | `--pe-conc N` | Koneksi paralel saat probe timing (default `40`). |
 | `--pe-time SEC` | Batas waktu total pencarian nama file via timing (default `180`). |
@@ -595,7 +616,7 @@ Token lane `wp` / `php2shell` boleh ditaruh sebelum atau sesudah opsi (mis. `php
 | `--zif-offset HEX` | `php2shell`: override offset `zif_system` (kalibrasi manual; ditandai di output). |
 | `--dtor-offset HEX` | `php2shell`: override offset `zval_ptr_dtor` (kalibrasi manual). |
 | `--htdata-offset HEX` | `php2shell`: override offset fake HashTable di main chunk (default dari profil `0xF8398`). |
-| `--json` | Output JSON murni di stdout (buat dipipe ke `jq` / tool lain). Log debug ke stderr. Gagal total tetap exit code 1. |
+| `--json` | Output **satu dokumen JSON seragam** di stdout (buat dipipe ke `jq` / tool lain): `{tool, ok, action, lane, target, error, elapsed_ms, http, ...data action}`. Diemit lewat shutdown function, jadi action yang gagal / exit awal (validasi, `panel` tanpa shell, lane error, proxy invalid, fatal) tetap ngeluarin JSON dengan `ok=false` + `error`. `ok=false` → exit 1. Log debug ke stderr. |
 | `--no-color` | Matiin warna ANSI. |
 | `--debug` | Log debug ke stderr (`[dbg] ...`). |
 | `-h, --help` | Bantuan. |
@@ -683,9 +704,14 @@ php bbhx.php -u http://target.local php2shell --retries 5 --cmd "id>/var/www/htm
 php bbhx.php -u http://target.local php2shell --workers 1             # lab single-worker (tanpa pin)
 php bbhx.php -u http://target.local php2shell --profile php-8.4.26-mod-php-trixie-amd64 --force
 
-# output JSON murni
-php bbhx.php -u http://target.local enum --json > enum.json
-php bbhx.php -u http://target.local cmd --cmd "whoami" --json
+# output JSON murni (seragam utk semua action, termasuk yang gagal / exit awal)
+php bbhx.php wp -u http://target.local enum --json > enum.json
+php bbhx.php wp -u http://target.local cmd --cmd "whoami" --json
+
+# lewat proxy + stealth (jeda acak, rate limit, rotasi UA, header browser)
+php bbhx.php wp -u http://target.local scan --proxy socks5://127.0.0.1:1080 --stealth --json
+php bbhx.php wp -u http://target.local stack --proxy http://user:pass@127.0.0.1:8080 --delay 200 --jitter 500 --rate 2
+php bbhx.php wp -u http://target.local brute -U admin -P @pass.txt --rotate-ua --delay 300 --jitter 700
 
 # debug kalau ada yang gagal
 php bbhx.php -u http://target.local shell --debug

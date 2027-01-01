@@ -179,11 +179,12 @@ function pe_probe_seq(Http $h, $base, $ext, $conc, $limit, $deadline, callable $
             CURLOPT_TIMEOUT        => 10,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_USERAGENT      => $h->ua,
+            CURLOPT_USERAGENT      => $h->pick_ua(),
             CURLOPT_ENCODING       => '',
             CURLOPT_SSL_VERIFYPEER => false,
             CURLOPT_SSL_VERIFYHOST => 0,
         ]);
+        $h->apply_curl($ch, []); // proxy + header stealth ikut (probe ini nembak target)
         return $ch;
     };
     $fill = function () use (&$active, &$probed, $mh, $conc, $limit, $deadline, $next, $mk) {
