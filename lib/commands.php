@@ -1902,6 +1902,42 @@ function cmd_selftest() {
         && count($p2sLeakLow['mains']) === 1 && $p2sLeakLow['mains'][0] === $p2sMain2;
     $okP2sLeak ? ok('p2s_parse_leak: rawurldecode cookie, modus qword = zval_ptr_dtor -> libphp, main bucket count 87 + delta lolos (decoy/short delta dibuang), cookie pendek/0 pointer ditolak, pointer 0x79.. (mmap_rnd_bits=32) ikut kebaca')
         : bad('p2s_parse_leak: ' . json_encode($p2sLeak));
+    // 10k) lane wp / php2shell: parse_args + resolve + helper menu
+    $ln = function ($argvs) { return bbhx_lane_resolve(parse_args(array_merge(['bbhx.php'], $argvs))); };
+    $ln1 = $ln(['php2shell', '-u', 'http://x', '--probe']);
+    $ln2 = $ln(['wp', '-u', 'http://x', 'stack']);
+    $ln3 = $ln(['-u', 'http://x', 'php2shell']);
+    $ln4 = $ln(['-u', 'http://x', 'brute', '-U', 'admin']);
+    $ln5 = $ln(['php2shell', '-u', 'http://x', 'scan']);
+    $ln6 = $ln(['wp', '-u', 'http://x', 'php2shell']);
+    $ln7 = $ln(['php2shell', '-u', 'http://x', 'wp']);
+    $ln8 = $ln(['php2shell', '-u', 'http://x']);
+    $ln9 = $ln(['-u', 'http://x']);
+    $ln10 = $ln(['php2shell', '-u', 'http://x', 'selftest']);
+    $okLane = !empty($ln1['ok']) && $ln1['lane'] === 'php2shell' && $ln1['action'] === 'php2shell'
+        && !empty($ln2['ok']) && $ln2['lane'] === 'wp' && $ln2['action'] === 'stack'
+        && !empty($ln3['ok']) && $ln3['lane'] === 'php2shell' && $ln3['action'] === 'php2shell'
+        && !empty($ln4['ok']) && $ln4['lane'] === 'wp' && $ln4['action'] === 'brute'
+        && empty($ln5['ok']) && empty($ln6['ok']) && empty($ln7['ok'])
+        && !empty($ln8['ok']) && $ln8['action'] === 'php2shell'
+        && !empty($ln9['ok']) && $ln9['lane'] === 'wp' && $ln9['action'] === 'scan'
+        && !empty($ln10['ok']) && $ln10['action'] === 'selftest';
+    $okLane ? ok('lane wp/php2shell: token wp|php2shell, `php2shell -u URL` default action php2shell, `-u URL php2shell` kompatibel lama, campur wp+php2shell / php2shell+scan ditolak, selftest lintas lane')
+        : bad('lane resolve: ' . json_encode([$ln1, $ln2, $ln5, $ln6, $ln7]));
+    $pa = parse_args(['bbhx.php', 'php2shell', '-u', 'http://x', '--probe', '--workers', '1']);
+    $okMenu = !empty($pa['probe']) && (int) $pa['workers'] === 1
+        && bbhx_menu_proof_cmd('id', '/var/www/html/p1') === 'id>/var/www/html/p1'
+        && bbhx_menu_proof_cmd('id>/x', '/var/www/html/p1') === 'id>/x'
+        && bbhx_menu_proof_cmd('', '/p') === 'id>/p'
+        && bbhx_menu_proof_fetch('/var/www/html/p1') === '/p1'
+        && bbhx_menu_proof_fetch('/var/www/html/') === '/p1'
+        && bbhx_menu_proof_fetch('-') === null
+        && isset(bbhx_wp_actions()['scan']) && isset(bbhx_wp_actions()['auto'])
+        && !isset(bbhx_wp_actions()['php2shell']) && !isset(bbhx_wp_actions()['selftest'])
+        && isset(bbhx_lane_info()['wp']) && isset(bbhx_lane_info()['php2shell'])
+        && has(bbhx_banner(true), 'P H P 2 S H E L L') && has(bbhx_banner(true), 'W O R D P R E S S');
+    $okMenu ? ok('menu helper: proof cmd (id + path -> id>path, redirect lama tidak ditimpa), fetch default (/p1), peta action WP tanpa php2shell/selftest, lane info, banner WP / PHP2SHELL')
+        : bad('menu helper: ' . json_encode([$pa, bbhx_menu_proof_cmd('id', '/p'), bbhx_menu_proof_fetch('/var/www/html/p1')]));
     // 11) timing -> nama file (uniqid 13 hex)
     $us = 1798533032530000;
     $hex = pe_us_hex($us);

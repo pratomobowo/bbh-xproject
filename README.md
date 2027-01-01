@@ -1,11 +1,13 @@
-# bbhx — WordPress Exploit Toolkit
+# bbhx — WordPress Exploit Toolkit + php2shell
 
-**Versi:** `3.9.1`
+**Versi:** `3.10.0`
 **Bahasa:** PHP 8.1+ (CLI, multi-file: `bbhx.php` + `lib/*.php`)
 **Dites di:** Windows + PHP 8.2.12, WordPress 7.0.1 (wp2shell, MySQL/MariaDB) & WordPress 7.2 (lab plugin, SQLite); Linux WSL Ubuntu 24.04 + PHP 8.3.6, WordPress 7.2 SQLite (locateandfilter, ics-calendar, tema NasaTheme mock, HFE 2.9.6, stack fingerprint); Docker `php:8.4.26-apache` (php2shell: RCE terkonfirmasi via chain penuh — prefork 150 + single worker, 8/8 container fresh)
 **Metode:** recon → cari vuln → unauth / brute / login → **dapetin webshell PHP** → eksekusi command / panel web
 
 `bbhx` itu tool CLI buat ngetes keamanan WordPress: recon → cari vuln → dapetin akses (lewat plugin rentan tanpa kredensial, brute force, atau kredensial valid) → pasang webshell PHP (`?bbhx=<command>`; sejak **v3.1.0** shell-nya = **bbhx shell v4**: exec engine + bypass `disable_functions` (pcntl_exec/FFI/COM/LD_PRELOAD) + file manager + DB/dump + PHP eval + aksi WP lengkap (`wpadmin`/`wpplugins`/`wpplugin`/`wpthemes`/`wpposts`/`wppost`/`wpusers`/`wpuserdel`/`wpconfig`/`wpcli`) + panel web ber-kunci `?bbhx=panel&k=<key>` dengan tab WordPress, plus action `upgrade` buat naikin shell lama ke v4) → eksekusi command di server. Sejak **v2.5.0** kodenya di-split: `bbhx.php` cuma entry point (args + dispatch), logic-nya pecah jadi module-module di folder `lib/` biar gak pusing baca satu file raksasa.
+
+Sejak **v3.10.0** bbhx punya dua **lane**: `wp` (WordPress: recon → vuln → shell → admin → cmd) dan `php2shell` (PHP core unauth RCE CVE-2026-109618 / CVE-2026-109619). Jalanin `php bbhx.php` tanpa argumen → menu interaktif buat pilih lane; atau langsung `php bbhx.php wp -u URL ...` / `php bbhx.php php2shell -u URL ...`. Perintah lama (`php bbhx.php -u URL php2shell ...` / `-u URL scan`) tetap jalan.
 
 > ⚠️ **Disclaimer legal**
 > Tool ini cuma buat **edukasi** dan **pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites** (lab lokal, CTF, bug bounty dengan scope jelas, atau engagement pentest resmi).
@@ -23,7 +25,22 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
 ## Versi
 
-### v3.9.1 (rilis terakhir) — fix php2shell: parser leak nerima pointer 0x60..–0x7f.. (mmap_rnd_bits=32) → RCE kebukti di lab
+### v3.10.0 (rilis terakhir) — UI lane: menu interaktif pilih `wp` / `php2shell` + CLI lane
+
+- **Dua lane resmi**: `wp` (WordPress Exploit Toolkit: scan, vuln, enum, stack, brute, shell, cmd, panel, ..., auto/exploit) dan `php2shell` (PHP core unauth RCE CVE-2026-109618 / CVE-2026-109619 — gate stack + chain A1/B1/A2/B2 + proof). Brand tetap **bbhx**; tagline banner jadi `W O R D P R E S S  /  P H P 2 S H E L L  T O O L K I T` dan baris startup nampilin `» LANE <wp|PHP2SHELL>  » TARGET <url>  » ACTION <action>`.
+- **Menu interaktif** (`lib/menu.php`, `bbhx_interactive()`): `php bbhx.php` tanpa argumen (atau cuma `--no-color`/`--debug`, atau cuma token lane `php bbhx.php wp` / `php bbhx.php php2shell`) → banner + kotak `PILIH LANE`:
+  - `[1] WP` → prompt URL → menu action WP (`scan`, `vuln`, `enum`, `stack`, `brute`, `shell`, `auto`, atau ketik nama action lain seperti `cmd`/`panel`/`sql`); `cmd` nanya command + cwd, `brute`/`shell` nanya user/pass (opsional), `auto`/`exploit` nanya `--auto-cmd`/`--only`/`--skip`.
+  - `[2] PHP2SHELL` → prompt URL → menu mode: `[1] probe` (gate + OOM + OOB leak), `[2] exploit` (chain penuh + proof file), `[3] blind` (chain penuh tanpa proof); nanya profil (opsional), workers (default profil 150; 1 = tanpa pin), retries (3), lalu command remote (`id`), path file proof (`/var/www/html/p1`), dan URL fetch (default `/p1` → `--fetch`).
+  - Input `0` di prompt pilih lane / URL / action-mode = balik atau batal; EOF stdin = batal dengan pesan jelas (exit 1). Prompt baca `STDIN`, jadi bisa dites lewat pipe.
+- **CLI lane** (tetap kompatibel lama):
+  - `php bbhx.php wp -u URL [action] [options]` — lane WordPress.
+  - `php bbhx.php php2shell -u URL [options]` — lane PHP2SHELL (action default `php2shell`; bentuk lama `-u URL php2shell ...` tetap jalan).
+  - Campur lane (`wp ... php2shell`) atau action WP di lane php2shell (`php2shell -u URL scan`) ditolak dengan pesan + contoh yang benar (exit 1).
+  - `--help` / `wp --help` / `php2shell --help` sekarang 3 layar terpisah (umum, lane WP, lane PHP2SHELL).
+- **Selftest** 68 cek hijau (+2: `lane wp/php2shell` — token lane, default action, kompatibilitas lama, kombinasi campur ditolak; `menu helper` — `bbhx_menu_proof_cmd()` `id`+path → `id>path` tanpa nimpa redirect lama, fetch default `/p1`, peta action WP tanpa php2shell/selftest, lane info, tagline banner).
+- **Tes lab**: menu interaktif `php bbhx.php` → `[2] PHP2SHELL` → URL lab `http://127.0.0.1:18110` → `[2] exploit` → `id`, `/var/www/html/p1`, `/p1` → **RCE terkonfirmasi** (proof `uid=33(www-data) gid=33(www-data) groups=33(www-data)`, exit 0); CLI lane `php bbhx.php php2shell -u http://127.0.0.1:18110 --probe` (gate + leak ok, exit 0) dan `--cmd "id>/var/www/html/p_lanecli" --fetch /p_lanecli` (RCE terkonfirmasi, exit 0); CLI lane `php bbhx.php wp -u http://127.0.0.1:9 stack` (routing lane WP OK). Tidak ada perubahan pada chain/profil php2shell.
+
+### v3.9.1 — fix php2shell: parser leak nerima pointer 0x60..–0x7f.. (mmap_rnd_bits=32) → RCE kebukti di lab
 
 - **Akar masalah "leak gagal / 0 pointer"**: `p2s_parse_leak()` cuma scan qword di rentang `0x7f0000000000..0x800000000000` (asumsi kernel standar `mmap_rnd_bits=28`). Di kernel WSL2 `mmap_rnd_bits=32`, heap/libphp di-`mmap` di `0x72..–0x79..` — window leak sebenarnya berisi **6646–8756 pointer** (top qword `zval_ptr_dtor` 1095×, bucket 7495 / 1095 / 87 / 79, persis referensi) tapi semuanya terbuang filter → dilaporkan "tidak ada pointer heap". Referensi `exploit.py` yang belum ditambal gagal di kernel ini karena sebab yang sama.
 - **Fix**: `ptr_min` profil `php-8.4.26-mod-php-trixie-amd64` → `0x600000000000` (`ptr_max` tetap `0x800000000000`; x86_64 kanonik user-space). Selftest `p2s_parse_leak` nambah kasus sintetis pointer 0x79.. (`libphp 0x79968eb6d000` → main `0x79968ce00000`). Total tetap **66 cek hijau**.
@@ -46,7 +63,7 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 - **Opsi**: `--profile NAMA` (default auto dari versi PHP + Apache), `--workers N` (default 150; 1 = tanpa pin), `--retries N` (default 3), `--probe` (berhenti setelah leak, tanpa A2/B2), `--cmd CMD` (default `id`; maks **200 byte**, tanpa NUL), `--fetch URL` (bukti eksekusi; relatif/absolut), `--zif-offset/--dtor-offset/--htdata-offset HEX` (override kalibrasi manual, ditandai di output), `--force` (jalankan walau gate bilang safe). Tanpa `--fetch`: status `ok=false` + warning **blind** (gak pernah klaim sukses tanpa bukti). Command max 200 byte, butuh PHP CLI 64-bit (`PHP_INT_SIZE >= 8`).
 - **Katalog `p2s_catalog()`** (info, belum didukung): 9 build godylockz — `production` cuma 8.4.26 mod_php trixie; `legacy` (8.3.35, 8.4.25, 8.4.26 bookworm, 8.5.11, php-lab) belum di-port; `8.3.33` leak-only; `fpm` (7.4.33, 8.4.26-fpm) butuh `session.upload_progress.cleanup=Off` dan belum didukung. Profil yang gak cocok ditolak dengan daftar katalog (`p2s_catalog_for_version()`).
 - **Batasan**: cuma Apache **mod_php prefork** amd64 + build exact (offset beda = salah alamat → biasanya crash worker, bukan RCE); FPM / threaded MPM / cli-server / aarch64 / legacy belum didukung. Langkah leak **deterministik** selama bentuk request sama dengan referensi (bukti lab di bawah); kalau leak/delta/proof gak lolos, modul retry penuh dan jujur lapor gagal (`ok=false`, exit 1) setelah `--retries`.
-- **Selftest** 66 cek hijau (+9: `vuln: php2shell` gate DB versi; `p2s_gate`; `p2s_pick_profile` auto 8.4.26+apache → production, nginx/8.4.27 ditolak; `p2s catalog`; `p2s_target`; `p2s_build_ht` + `p2s_spray` layout offset; `p2s_forge_fill`; `p2s A2/B2 builders` 997/998 part + nest_name cocok; `p2s_parse_leak` sintetis 50×dtor + 100 id + 87 main + decoy → main tunggal, cookie invalid/zero ditolak, plus kasus pointer 0x79.. ala WSL2 `mmap_rnd_bits=32`).
+- **Selftest** (waktu rilis v3.9.0: 66 cek hijau; sekarang 68 — +2 cek lane/menu di v3.10.0) (+9: `vuln: php2shell` gate DB versi; `p2s_gate`; `p2s_pick_profile` auto 8.4.26+apache → production, nginx/8.4.27 ditolak; `p2s catalog`; `p2s_target`; `p2s_build_ht` + `p2s_spray` layout offset; `p2s_forge_fill`; `p2s A2/B2 builders` 997/998 part + nest_name cocok; `p2s_parse_leak` sintetis 50×dtor + 100 id + 87 main + decoy → main tunggal, cookie invalid/zero ditolak, plus kasus pointer 0x79.. ala WSL2 `mmap_rnd_bits=32`).
 - **Tes lab Linux** (WSL2 Docker `php:8.4.26-apache` stock, port 18110, `display_errors=Off`, 128M, prefork 150; kernel WSL2 `mmap_rnd_bits=32` → pointer heap/libphp jatuh di 0x72..–0x7f..):
   - single-worker (`--workers 1`): `--cmd "id>/var/www/html/p1" --fetch /p1` → **RCE terkonfirmasi**, proof `uid=33(www-data) gid=33(www-data) groups=33(www-data)`.
   - official prefork 150 (`--workers 150`, pin 149 holder): **full chain sukses** — fresh container run pertama 1/1, run kedua di container+worker yang sama 1/1 (alamat `main`/`libphp` sama), `--probe` 1/1 (leak ok, tanpa A2/B2), `--json` 1/1; loop **8/8 container fresh** sukses di percobaan pertama (`decoded=819208 B`, `zval_ptr_dtor` 1095×, bucket 7495 / 1095 / 87 / 79, delta valid; alamat ASLR bervariasi 0x72d…–0x7f7c…).
@@ -117,7 +134,7 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 ### v3.5.0 — tampilan tema "blood & neon" (seram ala hacker)
 
 - **Tema output baru** (`lib/core.php`) — semua action ikut kena:
-  - **Banner pembuka**: logo `BBHX` (ANSI Shadow) warna merah darah + tagline `W O R D P R E S S   E X P L O I T   T O O L K I T` hijau toxic, versi + `// no trace. just root.`. Startup juga nampilin baris `» TARGET <url>  » ACTION <action>`.
+  - **Banner pembuka**: logo `BBHX` (ANSI Shadow) warna merah darah + tagline hijau toxic (sejak v3.10.0: `W O R D P R E S S  /  P H P 2 S H E L L  T O O L K I T`), versi + `// no trace. just root.`. Startup juga nampilin baris `» LANE <wp|PHP2SHELL>  » TARGET <url>  » ACTION <action>` (sebelum v3.10.0: `» TARGET <url>  » ACTION <action>`).
   - **Banner usage/`--help`**: tengkorak ASCII (mata merah menyala) + logo + tagline.
   - **Warna 256-color**: merah darah `r`/`R`, hijau toxic `g`/`toxic`, cyan neon `c`, belerang `y`, tulang `bone`/`w`, abu `ash`/`br`, merah menyala `eye`, hijau `g`/`g` dll. Mapping lama (`r/g/y/b/m/c/w/br/B`) tetap jalan.
   - **Tag & header**: `[+]` hijau toxic, `[*]` cyan, `[!]` kuning, `[-]` merah, `·` abu; header seksi jadi `▓▒░ TITLE ░▒▓ ──────────` (crimson + garis merah gelap).
@@ -278,8 +295,9 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
 
   | File | Isi |
   |---|---|
-  | `bbhx.php` | entry: globals + `require lib/*.php` + parse args + dispatch |
-  | `lib/core.php` | helper, tema output blood & neon (banner skull+logo, kotak alert `bbhx_box`, `col()` 256-color, `head_text`), class `Http`, state/verify, page helper (`bbhx_fetch_page`, `bbhx_page_urls`) |
+  | `bbhx.php` | entry: globals + `require lib/*.php` + parse args + dispatch (+ token lane `wp`/`php2shell`, menu interaktif kalau tanpa argumen) |
+  | `lib/core.php` | helper, tema output blood & neon (banner skull+logo tagline `WP / PHP2SHELL`, kotak alert `bbhx_box`, `col()` 256-color, `head_text`), class `Http`, state/verify, page helper (`bbhx_fetch_page`, `bbhx_page_urls`) |
+  | `lib/menu.php` | lane `wp`/`php2shell`: `bbhx_lane_resolve()` (token lane + validasi action), `bbhx_menu_*` (prompt + helper proof `cmd>path` / fetch `/p1`), `bbhx_interactive()` (menu interaktif pilih lane → URL → action/mode → opsi) |
   | `lib/shell.php` | payload webshell + builder zip (plugin/revslider) + editor snippet |
   | `lib/recon.php` | recon WP (plugin/theme/user/uploads) + `vuln_db` + `vuln_hits` + probe |
   | `lib/auth.php` | brute login (xmlrpc multicall / wp-login) + `wp_login` |
@@ -289,7 +307,7 @@ Yang diambil dari pendekatan `php2shell` cuma **metodenya** — pola umum recon 
   | `lib/mod-tec.php` | **modul unauth baru: The Events Calendar (CVE-2026-78006/78159)** |
   | `lib/login.php` | strategi pasca-login: REST media, plugin zip, theme/plugin editor |
   | `lib/acquire.php` | orchestrator `acquire_shell()` |
-  | `lib/commands.php` | action CLI: scan/vuln/enum/brute/shell/cmd/exploit/selftest |
+  | `lib/commands.php` | action CLI: scan/vuln/enum/brute/shell/cmd/panel/info/ls/pull/push/sql/dump/wpadmin/wpusers/wpuserdel/wpplugins/wpplugin/wpthemes/wpposts/wppost/wpconfig/wpcli/upgrade/ics/hfe/stack/php2shell/auto/exploit/selftest (+ selftest lane/menu) |
 
   Semua function tetap global; `bbhx.php` me-require semua module dulu baru main. Gak butuh Composer — cukup clone repo (atau copy `bbhx.php` + `lib/`) terus `php bbhx.php ...`.
 
@@ -429,18 +447,24 @@ php bbhx.php selftest
 ## Cara pakai cepat
 
 ```bash
-php bbhx.php -u <url-target> [action] [options]
+php bbhx.php                                       # menu interaktif: pilih lane wp / php2shell
+php bbhx.php wp -u <url-target> [action] [options] # lane WordPress
+php bbhx.php php2shell -u <url-target> [options]   # lane PHP2SHELL (CVE-2026-109618/109619)
+php bbhx.php -u <url-target> [action] [options]    # kompatibel lama (lane auto)
 ```
 
-- `action` default = `scan`.
+- `action` default = `scan` (lane `wp`) / `php2shell` (lane `php2shell`).
+- Tanpa argumen (atau cuma `--no-color`/`--debug`, atau cuma token lane `wp` / `php2shell`) → **menu interaktif**: banner → kotak `PILIH LANE` (`[1] WP` / `[2] PHP2SHELL`) → prompt URL → menu action (WP) atau mode `probe`/`exploit`/`blind` (PHP2SHELL) → prompt opsi → jalan.
+- `--help` = bantuan umum (dua lane); `php bbhx.php wp --help` = bantuan lane WP; `php bbhx.php php2shell --help` = bantuan lane PHP2SHELL.
 - Tanpa `http://` / `https://`, URL otomatis dikasih `http://`.
-- `-u` wajib kecuali `selftest` / `--help`.
+- `-u` wajib kecuali `selftest` / `--help` / menu interaktif.
+- Lane gak bisa dicampur: `wp ... php2shell` atau action WP (`scan`) di lane `php2shell` ditolak (exit 1) dengan contoh yang benar. Bentuk lama `php bbhx.php -u URL php2shell ...` tetap jalan.
 
-Alur paling umum (full auto — scan sampai inject + command):
+Alur paling umum (lane wp, full auto — scan sampai inject + command):
 
 ```bash
 # 0) Satu perintah: scan -> plan -> inject (shell/admin/info) -> info -> whoami
-php bbhx.php -u http://127.0.0.1:8080 auto
+php bbhx.php wp -u http://127.0.0.1:8080 auto
 
 # 0a) Lihat rencana vektor dulu tanpa inject
 php bbhx.php -u http://127.0.0.1:8080 auto --dry-run
@@ -460,11 +484,24 @@ php bbhx.php -u http://127.0.0.1:8080 exploit -U admin -P admin123
 
 # 3) Eksekusi command lewat shell yang udah didapat (cache)
 php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
+
+# 4) Lane PHP2SHELL (lab Docker php:8.4.26-apache): probe leak dulu, lalu full chain + proof
+php bbhx.php php2shell -u http://127.0.0.1:18110 --probe
+php bbhx.php php2shell -u http://127.0.0.1:18110 --cmd "id>/var/www/html/p1" --fetch /p1
+
+# 5) Menu interaktif (tanpa argumen) — pilih lane [1] WP / [2] PHP2SHELL
+php bbhx.php
+
+# 6) Kompatibel lama (lane auto)
+php bbhx.php -u http://127.0.0.1:8080 scan
+php bbhx.php -u http://127.0.0.1:18110 php2shell --probe
 ```
 
 ---
 
 ## Actions
+
+Semua action di tabel ini = lane `wp` (dipanggil lewat `php bbhx.php wp -u URL <action>` atau bentuk lama `php bbhx.php -u URL <action>`); action lane `php2shell` ada di baris `php2shell` (dipanggil `php bbhx.php php2shell -u URL ...`). `selftest` bisa dari lane mana aja.
 
 | Action | Fungsi |
 |---|---|
@@ -493,7 +530,7 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 | `wpcli` | Jalanin WP-CLI di target lewat shell v4: `--cmd "plugin list"`. |
 | `upgrade` | Upgrade shell lama di target (v1/v2/v3 → v4, atau `--force` tulis ulang v4 + kunci panel baru); fallback file baru kalau in-place gagal. |
 | `stack` | **Lane core/PHP/web server** (read-only, tanpa plugin): fingerprint versi WP core + PHP + web server, lalu cocokkan ke DB stack (`vuln_db()['stack']`) — WP core CVE-2026-87902 / CVE-2026-119977 / baseline 7.1.5, PHP php2shell + batch Des 2026, nginx / Apache / LiteSpeed. Juga ikut jalan di `scan` & `vuln`. |
-| `php2shell` | **Exploit CVE-2026-109618 / CVE-2026-109619** (unauth RCE PHP core, chain pure 9bie): gate versi PHP dari DB stack → pilih profil exact-build (cuma `php-8.4.26-mod-php-trixie-amd64`, Apache mod_php prefork) → pin worker → A1 (OOM chunked) → B1 (OOB leak `libphp`/`main`) → A2 → B2 (fake `zend_reference` + fake HashTable `pDestructor=zif_system`, `--cmd`) → bukti via `--fetch URL`. Opsi `--profile`, `--workers`, `--retries`, `--probe`, `--cmd`, `--fetch`, `--zif-offset/--dtor-offset/--htdata-offset`, `--force`. Tanpa `--fetch` gak klaim sukses (blind); RCE terkonfirmasi di lab WSL Docker `php:8.4.26-apache` (lihat v3.9.0). |
+| `php2shell` | **Lane PHP2SHELL — Exploit CVE-2026-109618 / CVE-2026-109619** (unauth RCE PHP core, chain pure 9bie): gate versi PHP dari DB stack → pilih profil exact-build (cuma `php-8.4.26-mod-php-trixie-amd64`, Apache mod_php prefork) → pin worker → A1 (OOM chunked) → B1 (OOB leak `libphp`/`main`) → A2 → B2 (fake `zend_reference` + fake HashTable `pDestructor=zif_system`, `--cmd`) → bukti via `--fetch URL`. Opsi `--profile`, `--workers`, `--retries`, `--probe`, `--cmd`, `--fetch`, `--zif-offset/--dtor-offset/--htdata-offset`, `--force`. Cuma ada di lane `php2shell` (`php bbhx.php php2shell -u URL ...`); tanpa `--fetch` gak klaim sukses (blind); RCE terkonfirmasi di lab WSL Docker `php:8.4.26-apache` (lihat v3.9.1 / v3.10.0). |
 | `auto` | **FULL AUTO**: `scan` → `plan` (vektor dari `vuln_db` + plugin + tema) → `inject` (tema NasaTheme + semua modul unauth / admin / reset / login + auto-inject `ics-calendar`) → `info` → `cmd` (`whoami` / `--auto-cmd`) → laporan tahap. Opsi: `--only a,b`, `--skip a,b`, `--dry-run`, `--auto-cmd CMD`. |
 | `exploit` | Alias dari `auto` (scan + inject sekaligus). |
 | `selftest` | Tes internal tool (gak butuh `-u`): version compare, parser multicall, lint shell & snippet, builder shell v4 (kunci + bypass + aksi WP + runtime 403/HTML/wpconfig), generator zip, sinkronisasi DB, plan auto, tema output, lane tema (hit/plan/zip NasaTheme). |
@@ -501,6 +538,8 @@ php bbhx.php -u http://127.0.0.1:8080 cmd --cmd "whoami"
 ---
 
 ## Options
+
+Token lane `wp` / `php2shell` boleh ditaruh sebelum atau sesudah opsi (mis. `php bbhx.php wp -u URL scan` = `php bbhx.php -u URL wp scan`); lihat bagian "Cara pakai cepat". Tanpa argumen / cuma `--no-color` / cuma token lane → menu interaktif.
 
 | Option | Keterangan |
 |---|---|
@@ -1152,9 +1191,10 @@ Sejak **v2.5.0** koden di-split (sebelumnya monolith `bbhx.php` ~2567 baris):
 
 ```
 bbhx/
-├─ bbhx.php            # entry: globals + require lib/*.php + parse args + dispatch (~180 baris)
+├─ bbhx.php            # entry: globals + require lib/*.php + parse args + lane token (wp|php2shell) + menu interaktif + dispatch
 ├─ lib/
 │  ├─ core.php         # helper, tema output blood & neon (banner skull, kotak alert, col 256), class Http, state/verify, page helper
+│  ├─ menu.php         # UI lane: lane info + wp actions, resolve token lane, prompt + helper proof php2shell, menu interaktif (wp / php2shell)
 │  ├─ shell.php        # payload bbhx shell v4 (exec+pcntl/ffi/com/ld_preload, file manager, DB/dump, PHP eval, aksi WP lengkap, panel ber-kunci + tab WordPress) + shell_key/shell_stamp + shell_ldpreload_b64 + shell_url_action + builder zip + editor snippet
 │  ├─ shell-ldpreload.c    # sumber .so LD_PRELOAD (constructor fork+execl /bin/sh -c BBHX_CMD, output ke BBHX_OUT)
 │  ├─ shell-ldpreload.b64  # blob .so (gzip+base64, di-embed ke payload lewat placeholder __BBHX_LDP__)

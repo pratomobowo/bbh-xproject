@@ -115,7 +115,7 @@ function bbhx_banner($skull = false) {
     foreach (bbhx_logo_lines() as $i => $l) {
         $o .= '          ' . col($l, $i === 5 ? 'blood' : 'r') . PHP_EOL;
     }
-    $o .= '          ' . col('▓▒░ ', 'R') . col('W O R D P R E S S   E X P L O I T   T O O L K I T', 'toxic') . col(' ░▒▓', 'R') . PHP_EOL;
+    $o .= '          ' . col('▓▒░ ', 'R') . col('W O R D P R E S S  /  P H P 2 S H E L L  T O O L K I T', 'toxic') . col(' ░▒▓', 'R') . PHP_EOL;
     $o .= '          ' . col('v' . BBHX_VERSION . ' ', 'y') . col('// no trace. just root.', 'br') . PHP_EOL . PHP_EOL;
     return $o;
 }
