@@ -1,6 +1,7 @@
-"""bbhx — Python rewrite of the WordPress Exploit Toolkit + php2shell.
+"""bbhx — hybrid Python opener (banner, menu interaktif, launcher, doctor).
 
-Ported from the PHP implementation (branch main, v3.11.0).
+Engine action/exploit/payload tetap di PHP (bbhx.php + lib/*.php).
+Stdlib-only; gak butuh pip install.
 """
 
 from .core import BBHX_VERSION

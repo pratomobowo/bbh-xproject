@@ -10,6 +10,7 @@ Pemakaian:
     python bbhx.py                                   # menu interaktif (Python)
     python bbhx.py wp -u http://site.com scan        # diteruskan ke PHP
     python bbhx.py php2shell -u http://host --probe  # diteruskan ke PHP
+    python bbhx.py doctor                            # cek Python + engine PHP (--json opsional)
     python bbhx.py wp --help                         # bantuan (dari PHP)
 
 Env:
@@ -41,6 +42,14 @@ def find_php() -> str | None:
     if env:
         return env
     return shutil.which("php")
+
+
+def is_doctor(argv: list[str]) -> bool:
+    """`python bbhx.py doctor [--json]` (boleh + flag UI) -> cek kesehatan hybrid."""
+    rest = [a for a in argv if a not in UI_FLAGS]
+    if not rest or rest[0] != "doctor":
+        return False
+    return all(a == "--json" for a in rest[1:])
 
 
 def interactive_target(argv: list[str]) -> tuple[bool, str | None]:
@@ -102,6 +111,14 @@ def opts_to_argv(opts: dict[str, Any], passthru: list[str] | None = None) -> lis
         args.append("--probe")
     if opts.get("fetch") is not None:
         args += ["--fetch", str(opts["fetch"])]
+    if opts.get("proxy") is not None:
+        args += ["--proxy", str(opts["proxy"])]
+    if opts.get("stealth"):
+        args.append("--stealth")
+    if opts.get("timeout") is not None:
+        args += ["--timeout", str(opts["timeout"])]
+    if opts.get("ua") is not None:
+        args += ["--ua", str(opts["ua"])]
     for f in passthru or []:
         args.append(f)
     return args
@@ -147,8 +164,12 @@ def _force_utf8_stdio() -> None:
 def main(argv: list[str] | None = None) -> int:
     _force_utf8_stdio()
     argv = list(sys.argv[1:] if argv is None else argv)
-    is_menu, lane = interactive_target(argv)
 
+    if is_doctor(argv):
+        from bbhxlib import doctor
+        return doctor.run_doctor(argv, _HERE)
+
+    is_menu, lane = interactive_target(argv)
     if not is_menu:
         return run_php(argv)
 

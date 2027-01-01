@@ -323,6 +323,34 @@ def bbhx_menu_choose_php2shell(opts: dict, url: str) -> dict | None:
     return opts
 
 
+def bbhx_menu_choose_advanced(opts: dict) -> dict:
+    """Opsi HTTP opsional (hybrid): proxy / stealth / timeout / ua — Enter = default."""
+    p = bbhx_menu_prompt("  Proxy (opsional, mis. http://127.0.0.1:8080 / socks5://127.0.0.1:1080; Enter = tanpa): ")
+    if p is None:
+        bbhx_menu_eof()
+    p = p.strip()
+    if p != "":
+        opts["proxy"] = p
+
+    s = bbhx_menu_prompt("  Stealth (delay+jitter+rotate UA+header browser)? [y/N]: ")
+    if s is None:
+        bbhx_menu_eof()
+    if s.strip().lower() in ("y", "ya", "yes", "1"):
+        opts["stealth"] = True
+
+    t = bbhx_menu_ask_int("  Timeout detik [20 = default]: ", None)
+    if t is not None:
+        opts["timeout"] = t
+
+    u = bbhx_menu_prompt("  User-Agent khusus (opsional; Enter = default): ")
+    if u is None:
+        bbhx_menu_eof()
+    u = u.strip()
+    if u != "":
+        opts["ua"] = u
+    return opts
+
+
 def bbhx_interactive(opts: dict, lane: str | None = None) -> dict:
     """Menu interaktif: pilih lane -> URL -> action/opsi -> return opts."""
     fixed = lane is not None
@@ -371,4 +399,7 @@ def bbhx_interactive(opts: dict, lane: str | None = None) -> dict:
                 raise SystemExit(0)
             chooser = None
             continue
+        _out("\n" + col("  ▓▒░ ", "R") + col("OPSI LANJUTAN", "toxic") + col(" ░▒▓ ", "R")
+             + col("HTTP (Enter = default)", "ash") + "\n")
+        res = bbhx_menu_choose_advanced(res)
         return res
