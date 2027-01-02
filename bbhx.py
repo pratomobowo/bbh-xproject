@@ -140,6 +140,14 @@ def opts_to_argv(opts: dict[str, Any], passthru: list[str] | None = None) -> lis
         args += ["--fetch", str(opts["fetch"])]
     if opts.get("proxy") is not None:
         args += ["--proxy", str(opts["proxy"])]
+    if opts.get("proxies") is not None:
+        args += ["--proxies", str(opts["proxies"])]
+    if opts.get("proxy_cooldown") is not None:
+        args += ["--proxy-cooldown", str(opts["proxy_cooldown"])]
+    if opts.get("waf_retries") is not None:
+        args += ["--waf-retries", str(opts["waf_retries"])]
+    if opts.get("waf_backoff") is not None:
+        args += ["--waf-backoff", str(opts["waf_backoff"])]
     if opts.get("stealth"):
         args.append("--stealth")
     if opts.get("timeout") is not None:

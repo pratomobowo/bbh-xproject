@@ -240,7 +240,13 @@ $p2sAct
         --ua STRING       custom user agent (menang atas --rotate-ua)
         --proxy URL       HTTP/SOCKS proxy buat semua request target (http://host:port, socks5://host:port,
                           boleh http://user:pass@host:port). Berlaku utk modul yang lewat Http (lane wp, stack);
-                          chain php2shell pakai socket mentah langsung ke target (proxy gak dipakai)
+                          chain php2shell pakai socket mentah langsung ke target (proxy gak dipakai).
+                          Boleh juga --proxy @file (baca pool dari file, satu proxy per baris)
+        --proxies FILE    file proxy pool (satu per baris, # komentar). Rotasi round-robin antar proxy;
+                          proxy yang kena WAF / konek gagal di-cooldown lalu pindah ke berikutnya
+        --proxy-cooldown SEC  cooldown dasar proxy setelah kena WAF (default 60 dtk, berlipat per streak)
+        --waf-retries N   retry otomatis kalau kena WAF/challenge/429 (default 2; 0 = tanpa retry)
+        --waf-backoff MS  backoff dasar retry WAF (default 500ms, eksponensial + jitter + Retry-After)
         --stealth         preset stealth: delay 60ms + jitter 300ms + rotasi UA + header browser
         --delay MS        jeda tetap antar request HTTP (ms; default 0)
         --jitter MS       tambahan jeda acak 0..MS ms tiap request (default 0)
@@ -316,7 +322,8 @@ function parse_args(array $argv) {
         'title' => null, 'content' => null, 'id' => null, 'reassign' => null, 'set' => null, 'restore' => false,
         'users' => [], 'pass' => [],
         'timeout' => 20, 'ua' => '',
-        'proxy' => null, 'stealth' => false, 'delay' => null, 'jitter' => null, 'rate' => null, 'rotate_ua' => false,
+        'proxy' => null, 'proxies' => null, 'proxy_cooldown' => null, 'waf_retries' => null, 'waf_backoff' => null,
+        'stealth' => false, 'delay' => null, 'jitter' => null, 'rate' => null, 'rotate_ua' => false,
         'json' => false, 'color' => true, 'debug' => false, 'help' => false,
         'pe_max' => 150000, 'pe_conc' => 40, 'pe_time' => 180, 'pe_alt' => false,
         'ap_url' => null, 'wpr_url' => null,
@@ -401,6 +408,10 @@ function parse_args(array $argv) {
         elseif ($a === '--dtor-offset') { $opts['dtor_offset'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--htdata-offset') { $opts['htdata_offset'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--proxy') { $opts['proxy'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--proxies') { $opts['proxies'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--proxy-cooldown') { $opts['proxy_cooldown'] = (int) ($argv[++$i] ?? 0); }
+        elseif ($a === '--waf-retries') { $opts['waf_retries'] = (int) ($argv[++$i] ?? 0); }
+        elseif ($a === '--waf-backoff') { $opts['waf_backoff'] = (int) ($argv[++$i] ?? 0); }
         elseif ($a === '--stealth') { $opts['stealth'] = true; }
         elseif ($a === '--delay') { $opts['delay'] = (int) ($argv[++$i] ?? 0); }
         elseif ($a === '--jitter') { $opts['jitter'] = (int) ($argv[++$i] ?? 0); }
@@ -463,9 +474,10 @@ $opts['lane'] = $rl['lane'];
 $opts['action'] = $rl['action'];
 $G['json_ctx'] = ['action' => $opts['action'], 'lane' => $opts['lane'], 'target' => null, 'error' => null, 'fail' => false];
 
-// validasi --proxy sebelum request apapun
-if ($opts['proxy'] !== null && bbhx_proxy_norm($opts['proxy']) === null) {
-    $msg = 'proxy tidak valid: ' . $opts['proxy'] . ' (contoh: http://127.0.0.1:8080 atau socks5://127.0.0.1:1080)';
+// validasi --proxy / --proxies sebelum request apapun
+$proxyErr = bbhx_proxy_validate_opts($opts);
+if ($proxyErr !== null) {
+    $msg = 'proxy tidak valid: ' . $proxyErr . ' (contoh: http://127.0.0.1:8080 atau socks5://127.0.0.1:1080)';
     if ($G['json']) { bbhx_json_fail($msg); bbhx_json_emit(); exit(1); }
     fwrite(STDERR, $msg . PHP_EOL);
     exit(1);

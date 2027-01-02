@@ -2,7 +2,7 @@
 """bbhx hybrid regression test harness (stdlib-only, lintas OS).
 
 Ngikutin cakupan yang dulu dites manual pakai PowerShell (run_proxy_test.ps1):
-  - selftest teks + JSON (78 cek)
+  - selftest teks + JSON (79 cek)
   - doctor (Python + engine PHP)
   - CLI pass-through Python -> PHP (JSON sama dengan php bbhx.php)
   - JSON exit awal (cmd tanpa --cmd, tanpa URL, lane error, proxy invalid)
@@ -11,6 +11,7 @@ Ngikutin cakupan yang dulu dites manual pakai PowerShell (run_proxy_test.ps1):
       B. --stealth --proxy
       C. --rotate-ua --delay 100 langsung
       D. proxy mati -> JSON ok=false + exit 1
+      E. proxy pool (--proxies) rotasi round-robin + WAF adaptive (Cloudflare 403 -> retry + pindah proxy)
   - menu interaktif Python via pipe (banner sekali, opsi lanjutan proxy/stealth/timeout/ua)
   - swarm (multi-target, proxy pool, retry, resume, auto-lane)
   - post-exploit action (harvest/privesc/pivot/persist/cleanup/wipe) via php -S + payload shell v4
@@ -105,6 +106,28 @@ class _SiteHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length > 0:
             self.rfile.read(length)
+        srv = self.server
+        with srv.log_lock:  # type: ignore[attr-defined]
+            wf = int(getattr(srv, "waf_first", 0))
+            hit = wf > 0
+            if hit:
+                srv.waf_first = wf - 1  # type: ignore[attr-defined]
+        if hit:
+            # simulasi challenge Cloudflare: 403 + title Just a moment + cf-ray
+            body = (b"<!doctype html><html><head><title>Just a moment...</title></head>"
+                    b"<body><noscript>Enable JavaScript and cookies to continue</noscript></body></html>")
+            self.send_response(403)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Server", "cloudflare")
+            self.send_header("CF-RAY", "8a1-SIN")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            with srv.log_lock:  # type: ignore[attr-defined]
+                srv.log.append({"method": self.command, "path": self.path, "ua": self.headers.get("User-Agent", ""),
+                                "t": time.time(), "waf": True})  # type: ignore[attr-defined]
+            return
         body = (b"<!doctype html><html><head><title>Dummy Site</title></head>"
                 b"<body>hello from dummy site</body></html>")
         self.send_response(200)
@@ -114,7 +137,6 @@ class _SiteHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
-        srv = self.server
         with srv.log_lock:  # type: ignore[attr-defined]
             srv.log.append({"method": self.command, "path": self.path,  # type: ignore[attr-defined]
                             "ua": self.headers.get("User-Agent", ""), "t": time.time()})
@@ -311,6 +333,8 @@ def main() -> int:
     proxy, proxy_port = _start_server(_ProxyHandler)
     proxy2, proxy2_port = _start_server(_ProxyHandler)
     php_srv, php_port = _start_server(_PhpApacheHandler)
+    waf_srv, waf_port = _start_server(_SiteHandler)
+    waf_srv.waf_first = 0  # type: ignore[attr-defined]
     shell_srv, shell_port = _start_server(_ShellHandler)
     shell_srv.uploads = []  # type: ignore[attr-defined]
     site_url = f"http://127.0.0.1:{site_port}"
@@ -319,6 +343,7 @@ def main() -> int:
     proxy_url = f"http://{proxy_host}"
     proxy2_host = f"127.0.0.1:{proxy2_port}"
     proxy2_url = f"http://{proxy2_host}"
+    waf_url = f"http://127.0.0.1:{waf_port}"
     shell_base = f"http://127.0.0.1:{shell_port}"
     shell_url = shell_base + "/shell.php"
     print(f"site={site_url} php={php_url} proxy={proxy_url} proxy2={proxy2_url} shell={shell_base}")
@@ -331,16 +356,16 @@ def main() -> int:
         # ---- 1. selftest teks
         rc, out, err, ms = run_cli(["selftest", "--no-color"], timeout=180)
         plus, minus = out.count("[+]"), out.count("[-]")
-        check("selftest teks 78 hijau", rc == 0 and plus == 78 and minus == 0,
+        check("selftest teks 79 hijau", rc == 0 and plus == 79 and minus == 0,
               f"exit={rc} plus={plus} minus={minus} {int(ms)}ms")
 
         # ---- 2. selftest JSON
         rc, out, err, ms = run_cli(["selftest", "--json"], timeout=180)
         j = parse_json(out)
         st = (j or {}).get("selftest") or {}
-        check("selftest --json ok=true total=78 failed=0",
+        check("selftest --json ok=true total=79 failed=0",
               rc == 0 and j is not None and j.get("ok") is True
-              and st.get("total") == 78 and st.get("failed") == 0,
+              and st.get("total") == 79 and st.get("failed") == 0,
               f"exit={rc} ok={(j or {}).get('ok')} total={st.get('total')} failed={st.get('failed')}")
 
         # ---- 3. doctor
@@ -449,6 +474,48 @@ def main() -> int:
                 and j.get("http", {}).get("proxy") == f"http://127.0.0.1:{dead}")
         check("D proxy mati: JSON ok=false + exit 1 + error jelas", d_ok,
               f"exit={rc} ok={(j or {}).get('ok')} error={err[:120]}")
+
+        # ---- 6E. proxy pool (--proxies): rotasi round-robin antar 2 proxy + statistik http.waf
+        pool_f = os.path.join(swarm_tmp, "engine_proxies.txt")
+        with open(pool_f, "w", encoding="utf-8") as fh:
+            fh.write("# pool engine\n" + proxy_host + "\n" + proxy2_host + "\n")
+        p1_0, p2_0 = _log_len(proxy), _log_len(proxy2)
+        rc, out, _, _ = run_cli(["wp", "-u", site_url, "stack", "--proxies", pool_f,
+                                 "--json", "--timeout", "10"], timeout=60)
+        j = parse_json(out) or {}
+        ep1, ep2 = _log_slice(proxy, p1_0), _log_slice(proxy2, p2_0)
+        hcfg = j.get("http", {})
+        wafj = hcfg.get("waf", {})
+        pool_ok = (rc == 0 and j.get("ok") is True and j.get("home_code") == 200
+                   and hcfg.get("proxy_pool") == 2
+                   and hcfg.get("proxies") == [proxy_url, proxy2_url]
+                   and len(ep1) >= 1 and len(ep2) >= 1 and abs(len(ep1) - len(ep2)) <= 1
+                   and wafj.get("requests") == len(ep1) + len(ep2) and wafj.get("events") == 0
+                   and wafj.get("proxies", {}).get(proxy_url, {}).get("ok", 0) == len(ep1)
+                   and wafj.get("proxies", {}).get(proxy2_url, {}).get("ok", 0) == len(ep2))
+        check("E1 --proxies: rotasi round-robin 2 proxy + statistik http.waf per proxy", pool_ok,
+              f"exit={rc} p1={len(ep1)} p2={len(ep2)} pool={hcfg.get('proxy_pool')} waf={wafj.get('events')}")
+
+        # ---- 6F. WAF adaptive: request pertama kena challenge Cloudflare -> retry + pindah proxy -> sukses
+        waf_srv.waf_first = 1  # type: ignore[attr-defined]
+        p1_0, p2_0 = _log_len(proxy), _log_len(proxy2)
+        rc, out, _, _ = run_cli(["wp", "-u", waf_url, "stack", "--proxies", pool_f,
+                                 "--waf-retries", "2", "--waf-backoff", "30", "--proxy-cooldown", "5",
+                                 "--json", "--timeout", "10"], timeout=60)
+        j = parse_json(out) or {}
+        hcfg = j.get("http", {})
+        wafj = hcfg.get("waf", {})
+        ew1, ew2 = _log_slice(proxy, p1_0), _log_slice(proxy2, p2_0)
+        waf_ok = (rc == 0 and j.get("ok") is True and j.get("home_code") == 200
+                  and wafj.get("events", 0) >= 1 and wafj.get("kinds", {}).get("cloudflare", 0) >= 1
+                  and wafj.get("retries", 0) >= 1
+                  and wafj.get("proxies", {}).get(proxy_url, {}).get("waf", 0) >= 1
+                  and wafj.get("proxies", {}).get(proxy2_url, {}).get("ok", 0) >= 1
+                  and len(ew1) >= 1 and len(ew2) >= 1
+                  and waf_srv.waf_first == 0)  # type: ignore[attr-defined]
+        check("E2 WAF adaptive: Cloudflare 403 -> backoff + retry + rotasi proxy -> home_code 200", waf_ok,
+              f"exit={rc} ok={j.get('ok')} home_code={j.get('home_code')} events={wafj.get('events')} "
+              f"kinds={wafj.get('kinds')} retries={wafj.get('retries')} p1={len(ew1)} p2={len(ew2)}")
 
         # ---- 7. menu interaktif Python (pipe)
         rc, out, err, ms = run_cli(["--no-color"], input_text=f"1\n{site_url}\nstack\n\n\n\n\n", timeout=60)
@@ -948,7 +1015,7 @@ def main() -> int:
                    and tty_mod._extract_path("sh: cd: no such file") == "")
         check("tty unit: parse arg invalid ditolak + _extract_path posix/win", unit_ok, f"bad_lolos={bad_tty}")
     finally:
-        for srv in (site, proxy, proxy2, php_srv, shell_srv):
+        for srv in (site, proxy, proxy2, php_srv, shell_srv, waf_srv):
             try:
                 srv.shutdown()
                 srv.server_close()

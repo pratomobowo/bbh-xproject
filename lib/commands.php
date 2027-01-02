@@ -2353,6 +2353,66 @@ function cmd_selftest() {
         && bbhx_json_action_key('exploit') === 'auto' && bbhx_json_action_key('selftest') === 'selftest';
     $okJson ? ok('json seragam: field tool/ok/action/lane/target/error/elapsed_ms/http di semua dokumen, php2shell ok=true, panel gagal (exit awal) ok=false + error, brute 0 hit ok=false, fail() -> ok=false, auto shell ok=true, stack target mati (home_code 0) ok=false + error, blok http (proxy/stealth)')
         : bad('json seragam: ' . json_encode([$jA, $jB, $jC, $jD, $jE, $jF]));
+    // 10n) proxy pool + WAF adaptive: baca file pool, dedupe, deteksi WAF (CF/Imunify/WF/429), rotasi/cooldown proxy, backoff, statistik
+    $poolFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bbhx_selftest_pool_' . getmypid() . '.txt';
+    @file_put_contents($poolFile, "# pool\n127.0.0.1:8080\nsocks5://127.0.0.1:1080\n127.0.0.1:8080\nbad-proxy\n\nhttp://127.0.0.1:8081\n");
+    $pr = bbhx_proxy_pool_read($poolFile);
+    $psPool = parse_args(['bbhx.php', 'wp', '-u', 'http://x', '--proxy', '@' . $poolFile, '--proxies', $poolFile,
+        '--waf-retries', '3', '--waf-backoff', '100', '--proxy-cooldown', '30']);
+    $scP = bbhx_stealth_cfg($psPool);
+    $prMiss = bbhx_proxy_pool_read($poolFile . '.nope');
+    $pBad = bbhx_proxy_validate_opts(parse_args(['bbhx.php', '-u', 'http://x', '--proxy', 'ftp://bad:21']));
+    $pMiss = bbhx_proxy_validate_opts(parse_args(['bbhx.php', '-u', 'http://x', '--proxies', $poolFile . '.nope']));
+    @unlink($poolFile);
+    $cf = bbhx_waf_detect(403, ['Server' => 'cloudflare', 'CF-RAY' => '8a1-SIN', 'cf-mitigated' => 'challenge'], '<title>Just a moment...</title>');
+    $cf2 = bbhx_waf_detect(403, ['cf-ray' => 'x'], '<html>Just a moment...</html>');
+    $cf3 = bbhx_waf_detect(200, ['cf-ray' => 'x'], '<html>ok</html>');
+    $rl = bbhx_waf_detect(429, ['Retry-After' => '7'], 'slow down');
+    $im = bbhx_waf_detect(403, [], '<h1>Blocked by Imunify360</h1>');
+    $wf = bbhx_waf_detect(503, [], 'blocked by Wordfence');
+    $plain = bbhx_waf_detect(403, [], '<h1>Forbidden</h1>');
+    $Ghttp = $G['http'] ?? null;
+    $Gstat = $G['http_stats'] ?? null;
+    $G['http_stats'] = null;
+    $G['http'] = $scP;
+    $hp = new Http('http://x');
+    $G['http'] = $Ghttp;
+    $pick0 = $hp->pick_proxy();
+    $hp->proxy_cdown_until[$pick0] = microtime(true) + 60;
+    $pick1 = $hp->pick_proxy();
+    $hp->proxy_idx = 0;
+    $pick1b = $hp->pick_proxy();
+    $hp->proxy_cdown_until[$pick1] = 0;
+    $rm = new ReflectionMethod('Http', 'waf_wait_ms');
+    $rm->setAccessible(true);
+    $w1 = $rm->invoke($hp, 1, []);
+    $w2 = $rm->invoke($hp, 2, ['retry_after' => 7]);
+    $w3 = $rm->invoke($hp, 3, ['retry_after' => 2]);
+    bbhx_http_stats_add(['requests' => 2, 'retries' => 1, 'waf_kinds' => ['cloudflare'],
+        'proxies' => ['127.0.0.1:8080' => ['ok' => 1, 'waf' => 1, 'conn_fail' => 0]]]);
+    $hj = bbhx_http_json($scP);
+    $stAfter = $G['http_stats'];
+    $G['http'] = $Ghttp;
+    $G['http_stats'] = $Gstat;
+    $okPool = count($pr['proxies']) === 3 && count($pr['bad']) === 1 && $pr['error'] === null && $prMiss['error'] !== null
+        && $scP['proxies'] === ['http://127.0.0.1:8080', 'socks5://127.0.0.1:1080', 'http://127.0.0.1:8081']
+        && $scP['proxy'] === 'http://127.0.0.1:8080' && $scP['proxy_bad'] === 1
+        && $scP['waf_retries'] === 3 && $scP['waf_backoff_ms'] === 100 && $scP['proxy_cooldown'] === 30
+        && $pBad === 'ftp://bad:21' && $pMiss !== null && bbhx_proxy_validate_opts(parse_args(['bbhx.php', '-u', 'http://x', '--proxy', ''])) === null
+        && $cf !== null && $cf['kind'] === 'cloudflare' && has($cf['reason'], 'cf-mitigated') && $cf['retry_after'] === null
+        && $cf2 !== null && $cf2['kind'] === 'cloudflare' && $cf3 === null
+        && $rl !== null && $rl['kind'] === 'ratelimit' && $rl['retry_after'] === 7
+        && $im !== null && $im['kind'] === 'imunify' && $wf !== null && $wf['kind'] === 'wordfence' && $plain === null
+        && count($hp->proxies) === 3 && $pick0 === 'http://127.0.0.1:8080' && $pick1 === 'socks5://127.0.0.1:1080' && $pick1b === 'socks5://127.0.0.1:1080'
+        && $w1 >= 100 && $w1 <= 150 && $w2 >= 5000 && $w2 <= 5050 && $w3 >= 2000 && $w3 <= 2050
+        && ($stAfter['requests'] ?? 0) === 2 && ($stAfter['retries'] ?? 0) === 1 && ($stAfter['waf_events'] ?? 0) === 1
+        && ($stAfter['waf_kinds']['cloudflare'] ?? 0) === 1 && ($stAfter['proxies']['127.0.0.1:8080']['waf'] ?? 0) === 1
+        && $hj['proxy_pool'] === 3 && count($hj['proxies']) === 3 && $hj['waf']['events'] === 1
+        && ($hj['waf']['kinds']['cloudflare'] ?? 0) === 1 && $hj['waf']['retries'] === 1 && $hj['waf']['requests'] === 2
+        && ($hj['waf']['proxies']['127.0.0.1:8080']['waf'] ?? 0) === 1
+        && has(bbhx_http_summary($scP), 'proxy-pool 3') && has(bbhx_http_summary($scP), 'waf-retries 3');
+    $okPool ? ok('proxy pool + WAF adaptive: --proxies/@file dedupe + bad dihitung, validasi, deteksi cloudflare/imunify/wordfence/429 + Retry-After, rotasi+cooldown proxy, backoff eksponensial, statistik http.waf')
+        : bad('proxy pool + WAF: ' . json_encode([$pr, $scP, $cf, $rl, $im, $wf, $pick0, $pick1, $w1, $w2, $w3, $stAfter, $hj]));
     // 11) timing -> nama file (uniqid 13 hex)
     $us = 1798533032530000;
     $hex = pe_us_hex($us);

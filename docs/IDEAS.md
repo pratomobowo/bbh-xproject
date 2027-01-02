@@ -19,7 +19,7 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## 2. Auto full-chain (PHP)
 
-`[x]` selesai di branch `hybrid` (`lib/auto.php`, `lib/acquire.php`, `lib/commands.php`, `lib/core.php`, `bbhx.php`; selftest 78 cek, regression 45 cek)
+`[x]` selesai di branch `hybrid` (`lib/auto.php`, `lib/acquire.php`, `lib/commands.php`, `lib/core.php`, `bbhx.php`; selftest 79 cek, regression 47 cek)
 
 - `auto` default tetap **aman/non-destruktif**: scan → plan → inject (berhenti di shell pertama) → info → cmd.
 - **Fallback cross-lane**:
@@ -55,10 +55,12 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## 5. Proxy pool + WAF adaptive
 
-`[ ]`
+`[x]` selesai di branch `hybrid` (`lib/core.php`, `bbhx.php`, `bbhx.py`, `lib/commands.php`; selftest 79 cek, regression 47 cek)
 
-- `--proxy @proxies.txt` di PHP `Http` (rotasi per request, cooldown kalau 403/429), deteksi Cloudflare/Wordfence lalu backoff/ganti proxy.
-- Opsional `curl_cffi` buat impersonate TLS/JA3 kalau target pakai WAF ketat (belum terinstall, jadi optional).
+- **Proxy pool di engine PHP** (`Http`): `--proxies FILE` (file proxy satu per baris, `#` komentar, duplikat dibuang, baris invalid dihitung) atau `--proxy @FILE`; `--proxy URL` tetap jalan (pool 1). Rotasi round-robin per request, proxy yang kena WAF / konek gagal di-cooldown (`--proxy-cooldown SEC`, default 60, berlipat per streak) lalu pindah ke proxy berikutnya; kalau konek gagal, retry ke proxy lain (maks `waf_retries + 1`).
+- **Deteksi WAF** (`bbhx_waf_detect`): Cloudflare (`cf-mitigated`, body challenge `Just a moment`/`Enable JavaScript and cookies`, 429/503/52x + `cf-ray`), Imunify360 (`imunify` di body/server), Wordfence, 429 umum (baca `Retry-After`).
+- **Retry adaptif** (`--waf-retries N`, default 2; `--waf-backoff MS`, default 500): backoff eksponensial + jitter (+ `Retry-After`, maks 5 dtk), rotasi proxy + UA (bila `--rotate-ua`/`--stealth`), lalu lanjut. Statistik masuk `http.waf` di JSON: `events`, `kinds`, `retries`, `requests`, `proxies` (per proxy: `ok`/`waf`/`conn_fail`).
+- **Catatan jujur**: deteksi & retry cuma jalan di request yang lewat `Http` (lane `wp`/`stack`; chain `php2shell` tetap socket mentah). Challenge JS Cloudflare yang butuh eksekusi JS gak bisa ditembus cuma dengan backoff/rotasi proxy — itu batasnya. `curl_cffi` (impersonate TLS/JA3) belum diintegrasikan; kandidat opsional berikutnya.
 
 ## 6. Report / evidence
 
@@ -71,5 +73,6 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 ## Catatan eksekusi
 
 - Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)**, lalu **2 (auto full-chain: aman default, `--auto-full`, `--auto-cleanup`, `--auto-wipe`, fallback cross-lane)** - tiga-tiganya sudah selesai di branch `hybrid`.
-- Berikutnya (poin 5): **proxy pool + WAF adaptive** (Cloudflare/Imunify detection, backoff, rotasi proxy/UA, opsi impersonate TLS).
+- Poin 5 (**proxy pool + WAF adaptive**: deteksi Cloudflare/Imunify/Wordfence/429, backoff, rotasi proxy/UA, statistik `http.waf`) juga sudah selesai.
+- Berikutnya: **poin 6 (report HTML dari JSONL swarm)** / **poin 4 (vektor baru: Gravity Forms, generic config/backup scanner)**, plus opsional `curl_cffi` buat impersonate TLS/JA3.
 - Semua fitur buat pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites.

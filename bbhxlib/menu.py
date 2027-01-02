@@ -335,7 +335,7 @@ def bbhx_menu_choose_php2shell(opts: dict, url: str) -> dict | None:
 
 def bbhx_menu_choose_advanced(opts: dict) -> dict:
     """Opsi HTTP opsional (hybrid): proxy / stealth / timeout / ua — Enter = default."""
-    p = bbhx_menu_prompt("  Proxy (opsional, mis. http://127.0.0.1:8080 / socks5://127.0.0.1:1080; Enter = tanpa): ")
+    p = bbhx_menu_prompt("  Proxy (opsional, mis. http://127.0.0.1:8080 / socks5://127.0.0.1:1080 / @pool.txt; Enter = tanpa): ")
     if p is None:
         bbhx_menu_eof()
     p = p.strip()

@@ -215,17 +215,133 @@ function bbhx_curl_proxy($ch, $proxy) {
     return true;
 }
 
-/** opsi CLI -> konfigurasi Http ($G['http']): proxy + delay/jitter/rate + rotasi UA + header browser. */
+/** baca file daftar proxy (satu per baris; # komentar; duplikat dibuang). Return ['proxies'=>[], 'bad'=>[], 'error'=>null|string]. */
+function bbhx_proxy_pool_read($file) {
+    $file = trim((string) $file);
+    if ($file === '') return ['proxies' => [], 'bad' => [], 'error' => 'file proxy kosong'];
+    if (!is_file($file) || !is_readable($file)) return ['proxies' => [], 'bad' => [], 'error' => 'file proxy tidak bisa dibaca: ' . $file];
+    $out = []; $bad = [];
+    $raw = (string) @file_get_contents($file);
+    foreach (preg_split('/\r\n|\r|\n/', $raw) as $line) {
+        $line = trim($line);
+        if ($line === '' || $line[0] === '#') continue;
+        $norm = bbhx_proxy_norm($line);
+        if ($norm === null) { $bad[] = $line; continue; }
+        if (!in_array($norm, $out, true)) $out[] = $norm;
+    }
+    if (!$out) return ['proxies' => [], 'bad' => $bad, 'error' => 'tidak ada proxy valid di ' . $file . ($bad ? ' (' . count($bad) . ' baris invalid)' : '')];
+    return ['proxies' => $out, 'bad' => $bad, 'error' => null];
+}
+
+/** kumpulin semua sumber proxy dari opsi CLI: --proxy URL | --proxy @file | --proxies FILE. */
+function bbhx_proxy_sources(array $opts) {
+    $out = []; $bad = []; $err = null;
+    $single = (isset($opts['proxy']) && $opts['proxy'] !== null) ? trim((string) $opts['proxy']) : '';
+    if ($single !== '') {
+        if ($single[0] === '@') {
+            $r = bbhx_proxy_pool_read(substr($single, 1));
+            if ($r['error'] !== null) $err = $r['error'];
+            $out = array_merge($out, $r['proxies']);
+            $bad = array_merge($bad, $r['bad']);
+        } else {
+            $n = bbhx_proxy_norm($single);
+            if ($n === null) $err = $single;
+            else $out[] = $n;
+        }
+    }
+    $pf = (isset($opts['proxies']) && $opts['proxies'] !== null) ? trim((string) $opts['proxies']) : '';
+    if ($pf !== '') {
+        $r = bbhx_proxy_pool_read($pf);
+        if ($r['error'] !== null && $err === null) $err = $r['error'];
+        $out = array_merge($out, $r['proxies']);
+        $bad = array_merge($bad, $r['bad']);
+    }
+    return ['proxies' => array_values(array_unique($out)), 'bad' => array_values(array_unique($bad)), 'error' => $err];
+}
+
+/** validasi opsi proxy sebelum request apapun. Return null (ok) atau detail error (tanpa prefix 'proxy tidak valid: '). */
+function bbhx_proxy_validate_opts(array $opts) {
+    if (isset($opts['proxies']) && $opts['proxies'] !== null && trim((string) $opts['proxies']) === '') return 'file proxy kosong';
+    $s = bbhx_proxy_sources($opts);
+    return $s['error'];
+}
+
+/** deteksi blokir/challenge WAF dari respons HTTP: cloudflare / wordfence / imunify / ratelimit / null (normal). */
+function bbhx_waf_detect($code, array $headers, $body) {
+    $code = (int) $code;
+    if (!in_array($code, [403, 429, 503, 520, 521, 522, 523, 524], true)) return null;
+    $h = [];
+    foreach ($headers as $k => $v) $h[strtolower((string) $k)] = is_array($v) ? implode(',', $v) : (string) $v;
+    $b = strtolower(substr((string) $body, 0, 8192));
+    $server = strtolower($h['server'] ?? '');
+    $cfRay = isset($h['cf-ray']);
+    $cfMit = strtolower(trim((string) ($h['cf-mitigated'] ?? '')));
+    $retryAfter = null;
+    if (isset($h['retry-after']) && preg_match('/^\d+$/', trim($h['retry-after']))) $retryAfter = (int) trim($h['retry-after']);
+    $cfBody = (strpos($b, 'just a moment') !== false || strpos($b, 'cf-browser-verification') !== false
+        || strpos($b, 'cf_chl_opt') !== false || strpos($b, 'challenge-platform') !== false
+        || strpos($b, 'attention required! | cloudflare') !== false || strpos($b, 'enable javascript and cookies to continue') !== false
+        || strpos($b, 'cf-challenge') !== false);
+    // Cloudflare: header cf-mitigated, body challenge, atau 429/503/52x lewat cf-ray
+    if ($cfMit !== '' || ($cfBody && ($cfRay || strpos($server, 'cloudflare') !== false || in_array($code, [403, 429, 503], true)))
+        || ($cfRay && in_array($code, [429, 503, 520, 521, 522, 523, 524], true))) {
+        return ['kind' => 'cloudflare', 'reason' => $cfMit !== '' ? 'cf-mitigated: ' . $cfMit : 'cloudflare ' . $code . ($cfRay ? ' cf-ray' : ''), 'retry_after' => $retryAfter, 'code' => $code];
+    }
+    if (strpos($b, 'imunify') !== false || strpos($server, 'imunify') !== false) {
+        return ['kind' => 'imunify', 'reason' => 'imunify360 ' . $code, 'retry_after' => $retryAfter, 'code' => $code];
+    }
+    if (strpos($b, 'wordfence') !== false) {
+        return ['kind' => 'wordfence', 'reason' => 'wordfence ' . $code, 'retry_after' => $retryAfter, 'code' => $code];
+    }
+    if ($code === 429) {
+        return ['kind' => 'ratelimit', 'reason' => 'HTTP 429' . ($retryAfter !== null ? ' Retry-After ' . $retryAfter . 's' : ''), 'retry_after' => $retryAfter, 'code' => $code];
+    }
+    return null;
+}
+
+/** init/ambil statistik HTTP global buat JSON (requests, retries, waf_events, waf_kinds, proxies). */
+function bbhx_http_stats_init() {
+    global $G;
+    if (empty($G['http_stats']) || !is_array($G['http_stats'])) {
+        $G['http_stats'] = ['requests' => 0, 'retries' => 0, 'waf_events' => 0, 'waf_kinds' => [], 'proxies' => []];
+    }
+    return $G['http_stats'];
+}
+
+/** tambah delta statistik HTTP (dipanggil Http::request tiap selesai). */
+function bbhx_http_stats_add(array $delta) {
+    global $G;
+    if (empty($G['http_stats']) || !is_array($G['http_stats'])) bbhx_http_stats_init();
+    $G['http_stats']['requests'] = (int) ($G['http_stats']['requests'] ?? 0) + (int) ($delta['requests'] ?? 0);
+    $G['http_stats']['retries'] = (int) ($G['http_stats']['retries'] ?? 0) + (int) ($delta['retries'] ?? 0);
+    foreach ((array) ($delta['waf_kinds'] ?? []) as $k) {
+        $G['http_stats']['waf_events'] = (int) ($G['http_stats']['waf_events'] ?? 0) + 1;
+        $G['http_stats']['waf_kinds'][$k] = (int) ($G['http_stats']['waf_kinds'][$k] ?? 0) + 1;
+    }
+    foreach ((array) ($delta['proxies'] ?? []) as $mp => $c) {
+        if (!isset($G['http_stats']['proxies'][$mp])) $G['http_stats']['proxies'][$mp] = ['ok' => 0, 'waf' => 0, 'conn_fail' => 0];
+        foreach (['ok', 'waf', 'conn_fail'] as $k) $G['http_stats']['proxies'][$mp][$k] = (int) ($G['http_stats']['proxies'][$mp][$k] ?? 0) + (int) ($c[$k] ?? 0);
+    }
+}
+
+/** opsi CLI -> konfigurasi Http ($G['http']): proxy pool + delay/jitter/rate + rotasi UA + header browser + WAF adaptive. */
 function bbhx_stealth_cfg(array $opts) {
     $preset = !empty($opts['stealth']);
+    $src = bbhx_proxy_sources($opts);
+    $pool = $src['proxies'];
     $cfg = [
-        'proxy' => (!empty($opts['proxy']) ? bbhx_proxy_norm($opts['proxy']) : null),
+        'proxy' => $pool ? $pool[0] : null,
+        'proxies' => $pool,
+        'proxy_bad' => count($src['bad']),
         'delay_ms' => $preset ? 60 : 0,
         'jitter_ms' => $preset ? 300 : 0,
         'rate' => 0,
         'rotate_ua' => $preset,
         'headers' => $preset,
         'ua' => (string) ($opts['ua'] ?? ''),
+        'proxy_cooldown' => isset($opts['proxy_cooldown']) && $opts['proxy_cooldown'] !== null ? max(0, (int) $opts['proxy_cooldown']) : 60,
+        'waf_retries' => isset($opts['waf_retries']) && $opts['waf_retries'] !== null ? max(0, (int) $opts['waf_retries']) : 2,
+        'waf_backoff_ms' => isset($opts['waf_backoff']) && $opts['waf_backoff'] !== null ? max(0, (int) $opts['waf_backoff']) : 500,
     ];
     if (isset($opts['delay']) && $opts['delay'] !== null) $cfg['delay_ms'] = max(0, (int) $opts['delay']);
     if (isset($opts['jitter']) && $opts['jitter'] !== null) $cfg['jitter_ms'] = max(0, (int) $opts['jitter']);
@@ -265,23 +381,51 @@ function bbhx_stealth_mask_proxy($proxy) {
 function bbhx_http_summary(array $cfg) {
     $p = [];
     if (!empty($cfg['proxy'])) $p[] = 'proxy ' . bbhx_stealth_mask_proxy($cfg['proxy']);
+    if (!empty($cfg['proxies']) && is_array($cfg['proxies']) && count($cfg['proxies']) > 1) $p[] = 'proxy-pool ' . count($cfg['proxies']);
     if (!empty($cfg['delay_ms'])) $p[] = 'delay ' . (int) $cfg['delay_ms'] . 'ms';
     if (!empty($cfg['jitter_ms'])) $p[] = 'jitter ' . (int) $cfg['jitter_ms'] . 'ms';
     if (!empty($cfg['rate'])) $p[] = 'rate ' . (int) $cfg['rate'] . '/s';
     if (!empty($cfg['rotate_ua'])) $p[] = 'rotate-ua';
     if (!empty($cfg['headers'])) $p[] = 'browser-headers';
+    if (!empty($cfg['proxy']) && (int) ($cfg['waf_retries'] ?? 0) > 0) $p[] = 'waf-retries ' . (int) $cfg['waf_retries'];
     return implode(' · ', $p);
 }
 
 /** bagian "http" buat JSON (seragam di semua action). */
 function bbhx_http_json(array $cfg) {
+    global $G;
+    $proxies = [];
+    if (!empty($cfg['proxies']) && is_array($cfg['proxies'])) $proxies = array_values($cfg['proxies']);
+    elseif (!empty($cfg['proxy'])) $proxies = [(string) $cfg['proxy']];
+    $masked = [];
+    foreach ($proxies as $p) {
+        $m = bbhx_stealth_mask_proxy($p);
+        if ($m !== null && !in_array($m, $masked, true)) $masked[] = $m;
+    }
+    $st = (isset($G['http_stats']) && is_array($G['http_stats'])) ? $G['http_stats'] : [];
+    $pj = [];
+    foreach ((array) ($st['proxies'] ?? []) as $mp => $c) {
+        $pj[(string) $mp] = ['ok' => (int) ($c['ok'] ?? 0), 'waf' => (int) ($c['waf'] ?? 0), 'conn_fail' => (int) ($c['conn_fail'] ?? 0)];
+    }
     return [
-        'proxy' => !empty($cfg['proxy']) ? bbhx_stealth_mask_proxy($cfg['proxy']) : null,
+        'proxy' => $masked[0] ?? null,
+        'proxies' => $masked,
+        'proxy_pool' => count($masked),
         'delay_ms' => (int) ($cfg['delay_ms'] ?? 0),
         'jitter_ms' => (int) ($cfg['jitter_ms'] ?? 0),
         'rate' => (int) ($cfg['rate'] ?? 0),
         'rotate_ua' => !empty($cfg['rotate_ua']),
         'headers' => !empty($cfg['headers']),
+        'proxy_cooldown' => (int) ($cfg['proxy_cooldown'] ?? 60),
+        'waf_retries' => (int) ($cfg['waf_retries'] ?? 2),
+        'waf_backoff_ms' => (int) ($cfg['waf_backoff_ms'] ?? 500),
+        'waf' => [
+            'events' => (int) ($st['waf_events'] ?? 0),
+            'kinds' => (array) ($st['waf_kinds'] ?? []),
+            'retries' => (int) ($st['retries'] ?? 0),
+            'requests' => (int) ($st['requests'] ?? 0),
+            'proxies' => $pj,
+        ],
     ];
 }
 
@@ -396,6 +540,13 @@ class Http {
     public $ua;
     public $timeout;
     public $proxy = null;
+    public $proxies = [];
+    public $proxy_idx = 0;
+    public $proxy_cooldown = 60;
+    public $proxy_cdown_until = [];
+    public $proxy_streak = [];
+    public $waf_retries = 2;
+    public $waf_backoff_ms = 500;
     public $delay_ms = 0;
     public $jitter_ms = 0;
     public $rate = 0;
@@ -409,7 +560,18 @@ class Http {
         $this->base = rtrim($base, '/');
         $this->timeout = max(5, (int) $timeout);
         $cfg = (isset($G['http']) && is_array($G['http'])) ? $G['http'] : [];
-        $this->proxy = !empty($cfg['proxy']) ? (string) $cfg['proxy'] : null;
+        $proxies = [];
+        if (!empty($cfg['proxies']) && is_array($cfg['proxies'])) $proxies = array_values($cfg['proxies']);
+        if (!$proxies && !empty($cfg['proxy'])) $proxies = [(string) $cfg['proxy']];
+        $this->proxies = [];
+        foreach ($proxies as $p) {
+            $n = bbhx_proxy_norm($p);
+            if ($n !== null && !in_array($n, $this->proxies, true)) $this->proxies[] = $n;
+        }
+        $this->proxy = $this->proxies[0] ?? null;
+        $this->proxy_cooldown = max(0, (int) ($cfg['proxy_cooldown'] ?? 60));
+        $this->waf_retries = max(0, (int) ($cfg['waf_retries'] ?? 2));
+        $this->waf_backoff_ms = max(0, (int) ($cfg['waf_backoff_ms'] ?? 500));
         $this->delay_ms = max(0, (int) ($cfg['delay_ms'] ?? 0));
         $this->jitter_ms = max(0, (int) ($cfg['jitter_ms'] ?? 0));
         $this->rate = max(0, (int) ($cfg['rate'] ?? 0));
@@ -429,10 +591,67 @@ class Http {
         @unlink($this->cookieFile);
     }
 
-    /** UA buat request berikutnya (acak dari pool kalau --rotate-ua / --stealth). */
+    /** UA buat request berikutnya (acak dari pool kalau --rotate-ua / --stealth; hindari UA yang sama kalau pool > 1). */
     public function pick_ua() {
-        if ($this->rotate_ua && $this->ua_pool) return $this->ua_pool[array_rand($this->ua_pool)];
+        if ($this->rotate_ua && $this->ua_pool) {
+            if ($this->ua !== '' && count($this->ua_pool) > 1) {
+                $opts = array_values(array_filter($this->ua_pool, function ($u) { return $u !== $this->ua; }));
+                if ($opts) return $opts[array_rand($opts)];
+            }
+            return $this->ua_pool[array_rand($this->ua_pool)];
+        }
         return $this->ua;
+    }
+
+    /** pilih proxy buat attempt berikutnya: round-robin pool (indeks maju tiap request sukses / tiap pindah), skip yang lagi cooldown; kalau semua cooldown tunggu yang paling cepat (maks 10 dtk). */
+    public function pick_proxy() {
+        if (!$this->proxies) return ($this->proxy !== null && $this->proxy !== '') ? $this->proxy : null;
+        if (count($this->proxies) === 1) return $this->proxies[0];
+        $n = count($this->proxies);
+        $now = microtime(true);
+        for ($i = 0; $i < $n; $i++) {
+            $idx = ($this->proxy_idx + $i) % $n;
+            $p = $this->proxies[$idx];
+            if (!isset($this->proxy_cdown_until[$p]) || $this->proxy_cdown_until[$p] <= $now) {
+                $this->proxy_idx = $idx;
+                return $p;
+            }
+        }
+        $best = 0; $bestT = null;
+        foreach ($this->proxies as $idx => $p) {
+            $t = $this->proxy_cdown_until[$p] ?? 0;
+            if ($bestT === null || $t < $bestT) { $bestT = $t; $best = $idx; }
+        }
+        $wait = min(10.0, max(0.0, (float) $bestT - microtime(true)));
+        if ($wait > 0) usleep((int) round($wait * 1000000));
+        $this->proxy_idx = (int) $best;
+        return $this->proxies[$this->proxy_idx];
+    }
+
+    private function advance_proxy() {
+        if (count($this->proxies) > 1) $this->proxy_idx = ($this->proxy_idx + 1) % count($this->proxies);
+    }
+
+    /** tandai proxy kena WAF: cooldown berlipat per streak, lalu pindah ke proxy berikutnya. */
+    private function mark_proxy_waf($proxy, $now) {
+        if ($proxy === null) return;
+        $this->proxy_streak[$proxy] = (int) ($this->proxy_streak[$proxy] ?? 0) + 1;
+        if ($this->proxy_cooldown > 0) {
+            $mult = 1 << min(4, $this->proxy_streak[$proxy] - 1);
+            $this->proxy_cdown_until[$proxy] = $now + $this->proxy_cooldown * $mult;
+        }
+        $this->advance_proxy();
+    }
+
+    /** jeda sebelum retry setelah kena WAF: backoff eksponensial + jitter, atau Retry-After (maks 5 dtk). */
+    private function waf_wait_ms($attempt, array $waf = []) {
+        $base = max(0, (int) $this->waf_backoff_ms);
+        $wait = $base > 0 ? min(8000, $base * (1 << min(3, max(0, $attempt - 1)))) : 0;
+        if (isset($waf['retry_after']) && $waf['retry_after'] !== null) {
+            $wait = max($wait, min(5000, (int) $waf['retry_after'] * 1000));
+        }
+        if ($base > 0) $wait += random_int(0, max(1, intdiv($base, 2)));
+        return $wait;
     }
 
     /** jeda antar request: delay + jitter + rate limit (min interval). */
@@ -445,9 +664,10 @@ class Http {
         $this->last_req_at = microtime(true);
     }
 
-    /** pasang proxy (+ UA + header stealth) ke handle curl; $headers = header request user (digabung, bukan ditimpa). */
-    public function apply_curl($ch, $headers = null) {
-        if ($this->proxy !== null && $this->proxy !== '') bbhx_curl_proxy($ch, $this->proxy);
+    /** pasang proxy (+ UA + header stealth) ke handle curl; $headers = header request user (digabung, bukan ditimpa). $proxy null = auto pilih dari pool. */
+    public function apply_curl($ch, $headers = null, $proxy = null) {
+        if ($proxy === null) $proxy = $this->pick_proxy();
+        if ($proxy !== null && $proxy !== '') bbhx_curl_proxy($ch, $proxy);
         if ($headers !== null) {
             $req = is_array($headers) ? $headers : [];
             if ($this->extra_headers) {
@@ -496,50 +716,105 @@ class Http {
 
     public function request($url, $post = null, $files = null, $headers = []) {
         global $G;
-        $this->throttle();
-        $ch = curl_init();
-        $hdrs = [];
-        curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $h) use (&$hdrs) {
-            $p = explode(':', $h, 2);
-            if (count($p) === 2) $hdrs[strtolower(trim($p[0]))] = trim($p[1]);
-            return strlen($h);
-        });
-        curl_setopt_array($ch, [
-            CURLOPT_URL            => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS      => 10,
-            CURLOPT_TIMEOUT        => $this->timeout,
-            CURLOPT_CONNECTTIMEOUT => min(10, $this->timeout),
-            CURLOPT_USERAGENT      => $this->pick_ua(),
-            CURLOPT_COOKIEJAR      => $this->cookieFile,
-            CURLOPT_COOKIEFILE     => $this->cookieFile,
-            CURLOPT_ENCODING       => '',
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_SSL_VERIFYHOST => 0,
-        ]);
-        $this->apply_curl($ch, $headers);
-        if ($post !== null) {
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
+        $delta = ['requests' => 0, 'retries' => 0, 'waf_kinds' => [], 'proxies' => []];
+        $deltaProxy = function ($p, $field) use (&$delta) {
+            $k = $p !== null ? (string) bbhx_stealth_mask_proxy($p) : '-';
+            if (!isset($delta['proxies'][$k])) $delta['proxies'][$k] = ['ok' => 0, 'waf' => 0, 'conn_fail' => 0];
+            $delta['proxies'][$k][$field]++;
+        };
+        $poolN = count($this->proxies);
+        $wafLeft = $this->waf_retries;
+        $connLeft = $poolN > 1 ? min($poolN - 1, $this->waf_retries + 1) : 0;
+        $attempt = 0;
+        $res = null;
+        while (true) {
+            $attempt++;
+            $this->throttle();
+            $proxyUsed = $this->pick_proxy();
+            $ch = curl_init();
+            $hdrs = [];
+            curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $h) use (&$hdrs) {
+                $p = explode(':', $h, 2);
+                if (count($p) === 2) $hdrs[strtolower(trim($p[0]))] = trim($p[1]);
+                return strlen($h);
+            });
+            curl_setopt_array($ch, [
+                CURLOPT_URL            => $url,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_MAXREDIRS      => 10,
+                CURLOPT_TIMEOUT        => $this->timeout,
+                CURLOPT_CONNECTTIMEOUT => min(10, $this->timeout),
+                CURLOPT_USERAGENT      => $this->pick_ua(),
+                CURLOPT_COOKIEJAR      => $this->cookieFile,
+                CURLOPT_COOKIEFILE     => $this->cookieFile,
+                CURLOPT_ENCODING       => '',
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => 0,
+            ]);
+            $this->apply_curl($ch, $headers, $proxyUsed);
+            if ($post !== null) {
+                curl_setopt($ch, CURLOPT_POST, true);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
+            }
+            if ($files !== null) {
+                curl_setopt($ch, CURLOPT_POST, true);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, $files);
+            }
+            $t0     = microtime(true);
+            $resp   = curl_exec($ch);
+            $t1     = microtime(true);
+            $code   = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $effUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+            $err    = curl_error($ch);
+            curl_close($ch);
+            $delta['requests']++;
+            $now = microtime(true);
+            if ($resp === false) {
+                $G['http_last_error'] = $err;
+                $deltaProxy($proxyUsed, 'conn_fail');
+                dbg("curl error: $err ($url)" . ($proxyUsed ? ' via ' . bbhx_stealth_mask_proxy($proxyUsed) : ''));
+                // proxy pool: proxy mati/konek gagal -> cooldown + coba proxy berikutnya
+                if ($connLeft > 0 && $poolN > 1 && $proxyUsed !== null) {
+                    $connLeft--;
+                    if ($this->proxy_cooldown > 0 && (!isset($this->proxy_cdown_until[$proxyUsed]) || $this->proxy_cdown_until[$proxyUsed] < $now)) {
+                        $this->proxy_cdown_until[$proxyUsed] = $now + max(15, min(300, $this->proxy_cooldown));
+                    }
+                    $this->advance_proxy();
+                    $delta['retries']++;
+                    continue;
+                }
+                if ($poolN > 1) $this->advance_proxy();
+                $res = ['code' => 0, 'body' => '', 'headers' => $hdrs, 'url' => $effUrl ?: $url, 'error' => $err,
+                    't0' => $t0, 't1' => $t1, 'time' => $t1 - $t0, 'proxy' => $proxyUsed, 'waf' => null, 'attempts' => $attempt];
+                break;
+            }
+            $G['http_last_error'] = null;
+            $waf = bbhx_waf_detect($code, $hdrs, $resp);
+            if ($waf !== null) {
+                $deltaProxy($proxyUsed, 'waf');
+                $delta['waf_kinds'][] = (string) $waf['kind'];
+                dbg('WAF ' . $waf['kind'] . ' (' . $waf['reason'] . ') HTTP ' . $code . ' @ ' . $url
+                    . ($proxyUsed ? ' via ' . bbhx_stealth_mask_proxy($proxyUsed) : '') . ' — attempt ' . $attempt);
+                $this->mark_proxy_waf($proxyUsed, $now);
+                if ($wafLeft > 0) {
+                    $wafLeft--;
+                    $wait = $this->waf_wait_ms($attempt, $waf);
+                    if ($wait > 0) usleep($wait * 1000);
+                    $delta['retries']++;
+                    continue;
+                }
+            } else {
+                $deltaProxy($proxyUsed, 'ok');
+                if ($poolN > 1) $this->advance_proxy();
+            }
+            $res = ['code' => $code, 'body' => $resp, 'headers' => $hdrs, 'url' => $effUrl ?: $url, 'error' => null,
+                't0' => $t0, 't1' => $t1, 'time' => $t1 - $t0, 'proxy' => $proxyUsed,
+                'waf' => $waf !== null ? (string) $waf['kind'] : null, 'attempts' => $attempt];
+            break;
         }
-        if ($files !== null) {
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, $files);
-        }
-        $t0     = microtime(true);
-        $resp   = curl_exec($ch);
-        $t1     = microtime(true);
-        $code   = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $effUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
-        $err    = curl_error($ch);
-        curl_close($ch);
-        if ($resp === false) {
-            $G['http_last_error'] = $err;
-            dbg("curl error: $err ($url)");
-            return ['code' => 0, 'body' => '', 'headers' => $hdrs, 'url' => $effUrl ?: $url, 'error' => $err, 't0' => $t0, 't1' => $t1, 'time' => $t1 - $t0];
-        }
-        return ['code' => $code, 'body' => $resp, 'headers' => $hdrs, 'url' => $effUrl ?: $url, 'error' => null, 't0' => $t0, 't1' => $t1, 'time' => $t1 - $t0];
+        bbhx_http_stats_add($delta);
+        return $res;
     }
 }
 
