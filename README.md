@@ -11,7 +11,7 @@ Sejak **v3.10.0** bbhx punya dua **lane**: `wp` (WordPress: recon → vuln → s
 
 Sejak **v3.11.0** request HTTP bisa lewat **proxy** (`--proxy`, HTTP/HTTPS/SOCKS) dan **stealth** (`--stealth` / `--delay` / `--jitter` / `--rate` / `--rotate-ua`: jeda acak, batas rate, rotasi User-Agent + header browser), dan semua action dengan `--json` ngeluarin **satu dokumen JSON seragam** (`{tool, ok, action, lane, target, error, elapsed_ms, http, ...data}`) — termasuk yang gagal di tengah jalan / exit awal.
 
-> ⚠️ **Hybrid Python opener (branch `hybrid`)**: lapisan pembuka (banner, menu interaktif pilih lane, launcher) bisa jalan pakai Python 3 stdlib-only lewat `python bbhx.py` — tanpa argumen / cuma token lane (`wp` / `php2shell`) → menu di Python, lalu perintah diteruskan ke engine PHP (`bbhx.php` + `lib/*.php`) dengan `BBHX_NO_BANNER=1` biar banner gak dobel. Menu Python nanya juga **opsi lanjutan HTTP** opsional (`--proxy`, `--stealth`, `--timeout`, `--ua`; Enter = default) sebelum lanjut ke engine. `python bbhx.py doctor` ngecek kesehatan Python + engine PHP (versi PHP >= 8.1, ekstensi `curl`/`openssl`/`zip`/`simplexml`, 64-bit; `doctor --json` opsional). Perintah CLI langsung (`python bbhx.py wp -u URL scan`, `--help`, `--json`, dll.) diteruskan apa adanya ke PHP. Engine action/exploit/payload/selftest tetap 100% PHP; `python bbhx.py selftest` = 70 cek yang sama. Butuh `php` di PATH (atau set `BBHX_PHP=/path/ke/php`). Regression harness lintas-OS (stdlib-only, dummy site + logging proxy Python): `python tools/hybrid_regression.py`.
+> ⚠️ **Hybrid Python opener (branch `hybrid`)**: lapisan pembuka (banner, menu interaktif pilih lane, launcher) bisa jalan pakai Python 3 stdlib-only lewat `python bbhx.py` — tanpa argumen / cuma token lane (`wp` / `php2shell`) → menu di Python, lalu perintah diteruskan ke engine PHP (`bbhx.php` + `lib/*.php`) dengan `BBHX_NO_BANNER=1` biar banner gak dobel. Menu Python nanya juga **opsi lanjutan HTTP** opsional (`--proxy`, `--stealth`, `--timeout`, `--ua`; Enter = default) sebelum lanjut ke engine. `python bbhx.py doctor` ngecek kesehatan Python + engine PHP (versi PHP >= 8.1, ekstensi `curl`/`openssl`/`zip`/`simplexml`, 64-bit; `doctor --json` opsional). **`python bbhx.py swarm -f targets.txt`** = runner multi-target paralel (worker pool → engine PHP `--json` per target, `--workers`, `--retries`, `--jsonl`, `--resume`, proxy pool `--proxies` rotasi per target/attempt, auto-lane `stack` → WordPress pakai `wp`, PHP kena php2shell + Apache pakai `php2shell`, ringkasan shell/admin/vuln + rekap proxy). Perintah CLI langsung (`python bbhx.py wp -u URL scan`, `--help`, `--json`, dll.) diteruskan apa adanya ke PHP. Engine action/exploit/payload/selftest tetap 100% PHP; `python bbhx.py selftest` = 70 cek yang sama. Butuh `php` di PATH (atau set `BBHX_PHP=/path/ke/php`). Regression harness lintas-OS (stdlib-only, dummy site + logging proxy Python): `python tools/hybrid_regression.py` (26 cek).
 >
 > ⚠️ **Disclaimer legal**
 > Tool ini cuma buat **edukasi** dan **pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites** (lab lokal, CTF, bug bounty dengan scope jelas, atau engagement pentest resmi).
@@ -475,8 +475,26 @@ python bbhx.py wp                                  # menu lane wp
 python bbhx.py wp -u <url-target> scan             # CLI langsung diterusin ke PHP
 python bbhx.py selftest                            # 70 cek selftest engine PHP
 python bbhx.py doctor                              # cek Python + PHP >= 8.1 + ekstensi + 64-bit
-python tools/hybrid_regression.py                  # regression hybrid (16 cek, dummy proxy + menu)
+python bbhx.py swarm -f targets.txt -a auto --workers 8 --jsonl hasil.jsonl   # multi-target paralel + resume
+python bbhx.py swarm -f targets.txt --proxies proxies.txt --retries 2        # proxy pool rotasi + retry
+python tools/hybrid_regression.py                  # regression hybrid (26 cek, dummy proxy + menu + swarm)
 ```
+
+Contoh `swarm` (runner multi-target di Python):
+
+```bash
+python bbhx.py swarm -f targets.txt -a auto --workers 8 --jsonl hasil.jsonl
+python bbhx.py swarm -f targets.txt -a auto --resume --jsonl hasil.jsonl    # lanjut: skip target yg ok=true, retry yg gagal
+python bbhx.py swarm -f targets.txt --lane php2shell --probe               # paksa lane php2shell (default probe)
+python bbhx.py swarm -f targets.txt --proxies proxies.txt --retries 2 --jsonl hasil.jsonl
+```
+
+- `-f/--file` (satu target per baris, `#` komentar, boleh tanpa `http://`), `-u/--url`/argumen posisi (boleh berulang; didedupe + dinormalisasi), `-a/--action ACTION` (default `auto`).
+- `--lane auto|wp|php2shell` (default `auto`): untuk action `auto`/`exploit`/`shell` jalanin `stack` dulu → WordPress terdeteksi = lane `wp`; bukan WP tapi PHP kena `CVE-2026-109618/109619` + web server Apache = lane `php2shell` (fallback ke `php2shell` juga kalau lane `wp` gagal pada target yang cocok); action lain (`scan`/`vuln`/`stack`/...) langsung lane `wp`. `--probe`, `--cmd`, `--fetch` diterusin ke `php2shell` (kalau `--cmd` dan `--fetch` dua-duanya gak diberi → otomatis `--probe`, non-destruktif).
+- `-w/--workers N` (default 4), `--retries N` (default 1), `--attempt-timeout SEC` (default 300), `--timeout SEC`/`-U`/`-P`/`--auto-cmd`/`--only`/`--skip`/`--stealth`/`--delay`/`--jitter`/`--rate`/`--rotate-ua`/`--ua`/`--no-color`/`--quiet` diterusin ke engine (`-- ARGS...` buat argumen mentah).
+- `--jsonl FILE`: satu baris JSON per target (`{target, lane, action, ok, exit, proxy, error, elapsed_ms, attempts, attempt_history, engine, stack_decision?, fallback_from?}`); `--resume` skip target yang sudah `ok=true` di file itu (append), yang gagal dicoba lagi.
+- `--proxies FILE` / `--proxy URL`: proxy pool; target ke-i attempt ke-k pakai proxy `proxies[(i+k-1) % n]` (rotasi per target + per attempt).
+- Ringkasan akhir: `diproses/ok/gagal/skip`, daftar shell URL, akun admin yang dibuat (`wpadmin`/`wp2shell`), target dengan hit vuln, dan rekap pemakaian proxy (`ok`/`gagal`/`attempt` per proxy). Exit 0 kalau semua target yang diproses ok (atau semua di-skip), 1 kalau ada yang gagal / argumen salah.
 
 - `action` default = `scan` (lane `wp`) / `php2shell` (lane `php2shell`).
 - Tanpa argumen (atau cuma `--no-color`/`--debug`, atau cuma token lane `wp` / `php2shell`) → **menu interaktif**: banner → kotak `PILIH LANE` (`[1] WP` / `[2] PHP2SHELL`) → prompt URL → menu action (WP) atau mode `probe`/`exploit`/`blind` (PHP2SHELL) → prompt opsi → jalan.
@@ -1229,9 +1247,11 @@ Sejak **v2.5.0** koden di-split (sebelumnya monolith `bbhx.php` ~2567 baris):
 ```
 bbhx/
 ├─ bbhx.py             # hybrid (opsional): launcher Python — banner + menu interaktif lane, lalu exec engine PHP (BBHX_NO_BANNER=1)
-├─ bbhxlib/            # hybrid (opsional): core.py (tema output), menu.py (port lib/menu.php + opsi lanjutan HTTP), doctor.py (cek kesehatan), __init__.py — stdlib-only
+├─ bbhxlib/            # hybrid (opsional): core.py (tema output), menu.py (port lib/menu.php + opsi lanjutan HTTP), doctor.py (cek kesehatan), swarm.py (multi-target paralel + proxy pool + resume), __init__.py — stdlib-only
 ├─ tools/
-│  └─ hybrid_regression.py  # regression hybrid lintas-OS: selftest, doctor, JSON, dummy proxy/stealth, menu pipe
+│  └─ hybrid_regression.py  # regression hybrid lintas-OS: selftest, doctor, JSON, dummy proxy/stealth, menu pipe, swarm
+├─ docs/
+│  └─ IDEAS.md         # daftar ide pengembangan "biar galak" + status
 ├─ bbhx.php            # entry: globals + require lib/*.php + parse args + lane token (wp|php2shell) + menu interaktif + dispatch
 ├─ lib/
 │  ├─ core.php         # helper, tema output blood & neon (banner skull, kotak alert, col 256), class Http, state/verify, page helper

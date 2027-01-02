@@ -26,6 +26,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -110,6 +111,26 @@ class _SiteHandler(BaseHTTPRequestHandler):
         with srv.log_lock:  # type: ignore[attr-defined]
             srv.log.append({"method": self.command, "path": self.path,  # type: ignore[attr-defined]
                             "ua": self.headers.get("User-Agent", ""), "t": time.time()})
+
+    do_GET = do_POST = do_HEAD = _respond
+
+
+class _PhpApacheHandler(_SiteHandler):
+    """Dummy non-WP yang ngaku Apache 2.4.69 + PHP 8.4.26 (buat tes lane php2shell)."""
+
+    def _respond(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 0:
+            self.rfile.read(length)
+        body = b"<html><body>php app dummy</body></html>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Server", "Apache/2.4.69 (Debian)")
+        self.send_header("X-Powered-By", "PHP/8.4.26")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     do_GET = do_POST = do_HEAD = _respond
 
@@ -205,11 +226,17 @@ def free_port() -> int:
 def main() -> int:
     site, site_port = _start_server(_SiteHandler)
     proxy, proxy_port = _start_server(_ProxyHandler)
+    proxy2, proxy2_port = _start_server(_ProxyHandler)
+    php_srv, php_port = _start_server(_PhpApacheHandler)
     site_url = f"http://127.0.0.1:{site_port}"
+    php_url = f"http://127.0.0.1:{php_port}"
     proxy_host = f"127.0.0.1:{proxy_port}"
     proxy_url = f"http://{proxy_host}"
-    print(f"site={site_url} proxy={proxy_url}")
+    proxy2_host = f"127.0.0.1:{proxy2_port}"
+    proxy2_url = f"http://{proxy2_host}"
+    print(f"site={site_url} php={php_url} proxy={proxy_url} proxy2={proxy2_url}")
     print("=" * 72)
+    swarm_tmp = tempfile.mkdtemp(prefix="bbhx_swarm_")
     try:
         # ---- 1. selftest teks
         rc, out, err, ms = run_cli(["selftest", "--no-color"], timeout=180)
@@ -363,13 +390,182 @@ def main() -> int:
         want = "wp|-u|http://x|stack|--proxy|p|--stealth|--timeout|7|--ua|U"
         check("opts_to_argv: --proxy/--stealth/--timeout/--ua terpetakan", got == want,
               f"got={got}")
+
+        # ---- 8. swarm (multi-target paralel, proxy pool, retry, resume, auto-lane)
+        sys.path.insert(0, ROOT)
+        from bbhxlib import swarm as swarm_mod  # noqa: E402
+
+        rc, out, err, ms = run_cli(["swarm", "--help"], timeout=30)
+        check("swarm --help", rc == 0 and "bbhx swarm" in out and "--jsonl" in out and "--resume" in out,
+              f"exit={rc}")
+
+        rc, out, err, ms = run_cli(["swarm", "--no-color"], timeout=30)
+        check("swarm tanpa target: exit 1 + pesan jelas", rc == 1 and "gak ada target" in err,
+              f"exit={rc} err={err.strip()[:100]}")
+
+        # 8a. auto-lane murni: stack JSON non-WP -> wp; PHP 8.4.26 + Apache -> php2shell
+        rc, out, _, _ = run_cli(["wp", "-u", site_url, "stack", "--json", "--timeout", "10"], timeout=60)
+        j_site = parse_json(out) or {}
+        lane_site, info_site = swarm_mod.swarm_choose_lane(j_site)
+        rc2, out2, _, _ = run_cli(["wp", "-u", php_url, "stack", "--json", "--timeout", "10"], timeout=60)
+        j_php = parse_json(out2) or {}
+        lane_php, info_php = swarm_mod.swarm_choose_lane(j_php)
+        choose_ok = (lane_site == "wp" and info_site.get("is_wp") is False
+                     and lane_php == "php2shell" and info_php.get("php2shell_vuln") is True
+                     and info_php.get("server") == "apache" and info_php.get("php_version") == "8.4.26")
+        check("swarm choose lane: non-WP->wp, PHP 8.4.26+Apache->php2shell", choose_ok,
+              f"site={lane_site}/{info_site} php={lane_php}/{info_php}")
+
+        # 8b. swarm nyata (dedupe target, JSONL, ringkasan)
+        jl1 = os.path.join(swarm_tmp, "satu.jsonl")
+        rc, out, err, ms = run_cli(["swarm", "-u", site_url, "-u", site_url + "/", "-a", "stack",
+                                    "--workers", "2", "--jsonl", jl1, "--timeout", "10", "--no-color"], timeout=120)
+        rows1 = []
+        if os.path.isfile(jl1):
+            with open(jl1, "r", encoding="utf-8") as fh:
+                rows1 = [json.loads(x) for x in fh if x.strip()]
+        r0 = rows1[0] if rows1 else {}
+        s_ok = (rc == 0 and len(rows1) == 1 and r0.get("target") == site_url and r0.get("ok") is True
+                and r0.get("lane") == "wp" and r0.get("action") == "stack"
+                and isinstance(r0.get("engine"), dict) and r0["engine"].get("ok") is True
+                and r0["engine"].get("home_code") == 200 and r0.get("proxy") is None
+                and "SWARM SELESAI" in out and "diproses=1 ok=1" in out
+                and not (r0.get("attempts") or 0) > 1)
+        check("swarm: dedupe target, engine --json, JSONL + ringkasan", s_ok,
+              f"exit={rc} rows={len(rows1)} ok={r0.get('ok')} target={r0.get('target')} {int(ms)}ms")
+
+        # 8c. proxy pool: 2 target, 2 proxy, workers=1 -> rotasi per target
+        targets_f = os.path.join(swarm_tmp, "targets.txt")
+        proxies_f = os.path.join(swarm_tmp, "proxies.txt")
+        with open(targets_f, "w", encoding="utf-8") as fh:
+            fh.write("# target swarm\n" + site_url + "\n" + f"http://localhost:{site_port}\n")
+        with open(proxies_f, "w", encoding="utf-8") as fh:
+            fh.write("# proxy pool\n" + proxy_host + "\n" + proxy2_host + "\n")
+        p1_0, p2_0 = _log_len(proxy), _log_len(proxy2)
+        jl2 = os.path.join(swarm_tmp, "pool.jsonl")
+        rc, out, err, ms = run_cli(["swarm", "-f", targets_f, "-a", "stack", "--proxies", proxies_f,
+                                    "--workers", "1", "--jsonl", jl2, "--timeout", "10", "--no-color"], timeout=120)
+        rows2 = []
+        if os.path.isfile(jl2):
+            with open(jl2, "r", encoding="utf-8") as fh:
+                rows2 = [json.loads(x) for x in fh if x.strip()]
+        used = {r.get("proxy") for r in rows2}
+        e1, e2 = _log_slice(proxy, p1_0), _log_slice(proxy2, p2_0)
+        pool_ok = (rc == 0 and len(rows2) == 2 and all(r.get("ok") for r in rows2)
+                   and used == {proxy_url, proxy2_url} and len(e1) >= 3 and len(e2) >= 3
+                   and f"proxy  {proxy_url} -> ok=1 gagal=0" in out
+                   and f"proxy  {proxy2_url} -> ok=1 gagal=0" in out)
+        check("swarm proxy pool: 2 target rotasi ke 2 proxy + rekap proxy", pool_ok,
+              f"exit={rc} rows={len(rows2)} used={sorted(used)} proxy1={len(e1)} proxy2={len(e2)}")
+
+        # 8d. retry + rotasi proxy: attempt 1 proxy mati -> attempt 2 proxy hidup sukses
+        dead = free_port()
+        dead_url = f"http://127.0.0.1:{dead}"
+        proxies_bad_f = os.path.join(swarm_tmp, "proxies_bad.txt")
+        with open(proxies_bad_f, "w", encoding="utf-8") as fh:
+            fh.write(f"127.0.0.1:{dead}\n{proxy_host}\n")
+        jl3 = os.path.join(swarm_tmp, "retry.jsonl")
+        rc, out, err, ms = run_cli(["swarm", "-u", site_url, "-a", "stack", "--proxies", proxies_bad_f,
+                                    "--retries", "2", "--workers", "1", "--jsonl", jl3,
+                                    "--timeout", "5", "--no-color"], timeout=120)
+        rows3 = []
+        if os.path.isfile(jl3):
+            with open(jl3, "r", encoding="utf-8") as fh:
+                rows3 = [json.loads(x) for x in fh if x.strip()]
+        r3 = rows3[0] if rows3 else {}
+        hist = r3.get("attempt_history") or []
+        retry_ok = (rc == 0 and len(rows3) == 1 and r3.get("ok") is True and r3.get("attempts") == 2
+                    and r3.get("proxy") == proxy_url and len(hist) == 2
+                    and hist[0].get("ok") is False and hist[0].get("proxy") == dead_url
+                    and hist[1].get("ok") is True and hist[1].get("proxy") == proxy_url
+                    and f"proxy  {dead_url} -> ok=0 gagal=1" in out)
+        check("swarm retry: proxy mati attempt 1 -> rotasi proxy attempt 2 sukses", retry_ok,
+              f"exit={rc} attempts={r3.get('attempts')} proxy={r3.get('proxy')} hist={[ (h.get('proxy'), h.get('ok')) for h in hist ]}")
+
+        # 8e. resume: skip target yang sudah sukses; yang gagal tetap dicoba (unit)
+        rc, out, err, ms = run_cli(["swarm", "-f", targets_f, "-a", "stack", "--proxies", proxies_f,
+                                    "--workers", "1", "--jsonl", jl2, "--resume", "--timeout", "10",
+                                    "--no-color"], timeout=60)
+        rows2b = []
+        if os.path.isfile(jl2):
+            with open(jl2, "r", encoding="utf-8") as fh:
+                rows2b = [json.loads(x) for x in fh if x.strip()]
+        res_ok = (rc == 0 and "resume: skip 2 target" in out and "diproses=0" in out
+                  and len(rows2b) == 2)
+        mix_f = os.path.join(swarm_tmp, "mix.jsonl")
+        with open(mix_f, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"target": "http://a", "ok": True}) + "\n")
+            fh.write(json.dumps({"target": "http://b", "ok": False}) + "\n")
+            fh.write("not json\n")
+        done_set = swarm_mod._load_done_targets(mix_f)
+        res_ok = res_ok and done_set == {"http://a"}
+        check("swarm --resume: skip yang ok, yang gagal/rusak gak di-skip", res_ok,
+              f"exit={rc} rows={len(rows2b)} done={sorted(done_set)}")
+
+        # 8f. extract findings + proxy stats unit
+        syn = [
+            {"target": "http://t1", "ok": True, "proxy": None, "engine": {
+                "shell": {"url": "http://t1/x.php"}, "wpadmin": {"user_login": "bbhx_abc123"},
+                "stack_hits": [{"id": "CVE-1", "cve": "CVE-1, CVE-2"}, {"target": "PHP 8.4.26"}]}},
+            {"target": "http://t2", "ok": False, "proxy": "http://p:1", "error": "x",
+             "attempt_history": [{"proxy": "http://p:1", "ok": False}, {"proxy": "http://p:2", "ok": True}]},
+            {"target": "http://t2", "ok": True, "proxy": "http://p:2", "engine": {}},
+        ]
+        sh, ad = swarm_mod.extract_findings(syn)
+        vt = swarm_mod.extract_vuln_targets(syn)
+        ps = {x["proxy"]: x for x in swarm_mod.proxy_usage_stats(syn)}
+        ext_ok = (("http://t1", "http://t1/x.php") in sh and ("http://t1", "bbhx_abc123") in ad
+                  and len(vt) == 1 and vt[0][0] == "http://t1" and vt[0][1] == 2
+                  and ps["http://p:1"]["fail"] == 1 and ps["http://p:2"]["ok"] >= 1
+                  and ps["http://p:2"]["fail"] == 0)
+        check("swarm extract findings (shell/admin/vuln) + stat proxy", ext_ok,
+              f"shells={sh} admins={ad} vulns={vt} stats={ps}")
+
+        # 8g. target mati -> baris ok=false, error jelas, exit 1
+        dead_site = free_port()
+        jl4 = os.path.join(swarm_tmp, "dead.jsonl")
+        rc, out, err, ms = run_cli(["swarm", "-u", f"http://127.0.0.1:{dead_site}", "-a", "stack",
+                                    "--workers", "1", "--jsonl", jl4, "--timeout", "3",
+                                    "--no-color"], timeout=90)
+        rows4 = []
+        if os.path.isfile(jl4):
+            with open(jl4, "r", encoding="utf-8") as fh:
+                rows4 = [json.loads(x) for x in fh if x.strip()]
+        r4 = rows4[0] if rows4 else {}
+        dead_ok = (rc == 1 and len(rows4) == 1 and r4.get("ok") is False
+                   and r4.get("exit") == 1 and bool(r4.get("error"))
+                   and "diproses=1 ok=0 gagal=1" in out)
+        check("swarm target mati: ok=false, exit 1, ringkasan gagal=1", dead_ok,
+              f"exit={rc} rows={len(rows4)} err={str(r4.get('error'))[:80]}")
+
+        # 8h. parse_swarm_args: opsi invalid ditolak (unit)
+        bad_cases = [["--lane", "ngawur"], ["--workers", "0"], ["--workers", "abc"],
+                     ["--retries", "0"], ["--timeout"], ["--bogus"]]
+        bad_ok = True
+        bad_detail = []
+        for argv in bad_cases:
+            try:
+                swarm_mod.parse_swarm_args(argv)
+                bad_ok = False
+                bad_detail.append(f"lolos:{argv}")
+            except swarm_mod.SwarmArgError:
+                pass
+        try:
+            swarm_mod._read_list_file(os.path.join(swarm_tmp, "gak-ada.txt"))
+            bad_ok = False
+            bad_detail.append("file hilang lolos")
+        except swarm_mod.SwarmArgError:
+            pass
+        check("swarm parse args: --lane/--workers/--retries/--timeout/opsi asing/file hilang ditolak",
+              bad_ok, "; ".join(bad_detail))
     finally:
-        for srv in (site, proxy):
+        for srv in (site, proxy, proxy2, php_srv):
             try:
                 srv.shutdown()
                 srv.server_close()
             except Exception:
                 pass
+        shutil.rmtree(swarm_tmp, ignore_errors=True)
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     failed = len(RESULTS) - passed

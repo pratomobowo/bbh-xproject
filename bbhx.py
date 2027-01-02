@@ -11,6 +11,8 @@ Pemakaian:
     python bbhx.py wp -u http://site.com scan        # diteruskan ke PHP
     python bbhx.py php2shell -u http://host --probe  # diteruskan ke PHP
     python bbhx.py doctor                            # cek Python + engine PHP (--json opsional)
+    python bbhx.py swarm -f targets.txt -a auto --workers 8 --jsonl out.jsonl
+                                                     # multi-target paralel (resume, proxy pool, auto-lane)
     python bbhx.py wp --help                         # bantuan (dari PHP)
 
 Env:
@@ -50,6 +52,12 @@ def is_doctor(argv: list[str]) -> bool:
     if not rest or rest[0] != "doctor":
         return False
     return all(a == "--json" for a in rest[1:])
+
+
+def is_swarm(argv: list[str]) -> bool:
+    """`python bbhx.py [--no-color] swarm ...` -> runner multi-target Python."""
+    rest = [a for a in argv if a not in UI_FLAGS]
+    return bool(rest) and rest[0] == "swarm"
 
 
 def interactive_target(argv: list[str]) -> tuple[bool, str | None]:
@@ -168,6 +176,10 @@ def main(argv: list[str] | None = None) -> int:
     if is_doctor(argv):
         from bbhxlib import doctor
         return doctor.run_doctor(argv, _HERE)
+
+    if is_swarm(argv):
+        from bbhxlib import swarm
+        return swarm.run_swarm(argv, _HERE)
 
     is_menu, lane = interactive_target(argv)
     if not is_menu:
