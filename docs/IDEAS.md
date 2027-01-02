@@ -64,9 +64,12 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## 6. Report / evidence
 
-`[ ]`
+`[x]` selesai di branch `hybrid` (`bbhxlib/report.py`, `bbhx.py`; regression 49 cek)
 
-- `python bbhx.py report hasil.jsonl -o report.html` — ringkasan per target: vuln, shell URL, proof, admin dibuat, timeline, rekomendasi. Cocok dipasangkan sama swarm.
+- `python bbhx.py report hasil.jsonl -o report.html` — laporan HTML **mandiri** (CSS inline, tanpa aset eksternal) dari JSONL swarm dan/atau dokumen JSON engine mentah (campuran boleh, baris invalid dihitung/dilewati).
+- Isi: kartu ringkasan (target unik, ok/gagal, shell, admin, vuln, total elapsed), tabel shell ditemukan, akun admin dibuat/ditemukan, vuln terdeteksi, hasil per target (target, lane/action, badge OK/GAGAL, shell/admin, vuln, tahap `auto` `stage:status`, elapsed, proxy, error), rekap pemakaian proxy, dan lampiran JSON mentah per target (`<details>`).
+- Keamanan: semua nilai di-escape (target/error berisi `<script>`/`<img onerror>` gak tereksekusi; dites di regression). Lampiran JSON mentah default **redaksi** nilai rahasia (`wp_pass`, `key`, `token`, `secret`, `password`, `nonce`, `cookie`, `*_key` dll. → `"***"`); opsi `--no-redact` matiin redaksi, `--no-raw` matiin lampiran. `--json` cetak ringkasan JSON ke stdout, `--title` atur judul.
+- **Belum**: timeline berbasis timestamp (baris swarm belum menyimpan waktu mulai/selesai per target, cuma `elapsed_ms`), import temuan dari file eksternal (Nuclei/Nmap), atau rekomendasi otomatis per CVE.
 
 ---
 
@@ -74,5 +77,6 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 - Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)**, lalu **2 (auto full-chain: aman default, `--auto-full`, `--auto-cleanup`, `--auto-wipe`, fallback cross-lane)** - tiga-tiganya sudah selesai di branch `hybrid`.
 - Poin 5 (**proxy pool + WAF adaptive**: deteksi Cloudflare/Imunify/Wordfence/429, backoff, rotasi proxy/UA, statistik `http.waf`) juga sudah selesai.
-- Berikutnya: **poin 6 (report HTML dari JSONL swarm)** / **poin 4 (vektor baru: Gravity Forms, generic config/backup scanner)**, plus opsional `curl_cffi` buat impersonate TLS/JA3.
+- Poin 6 (**report HTML mandiri** dari JSONL swarm/JSON engine, escape XSS, redaksi rahasia) juga sudah selesai.
+- Berikutnya: **poin 4 (vektor baru: Gravity Forms CVE-2026-121566 copy_post_image / CVE-2026-118130 upload_tmp_file, generic config/backup scanner)**, plus opsional `curl_cffi` buat impersonate TLS/JA3.
 - Semua fitur buat pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites.

@@ -1014,6 +1014,101 @@ def main() -> int:
                    and tty_mod._extract_path("'pwd' is not recognized\r\nC:\\Users\\x\r\n") == "C:\\Users\\x"
                    and tty_mod._extract_path("sh: cd: no such file") == "")
         check("tty unit: parse arg invalid ditolak + _extract_path posix/win", unit_ok, f"bad_lolos={bad_tty}")
+
+        # ---- 11. report HTML (stdlib-only) dari JSONL swarm + JSON engine mentah
+        sys.path.insert(0, ROOT)
+        from bbhxlib import report as report_mod  # noqa: E402
+        rep_tmp = tempfile.mkdtemp(prefix="bbhx_report_")
+        rep_in = os.path.join(rep_tmp, "hasil.jsonl")
+        rep_out = os.path.join(rep_tmp, "sub", "laporan.html")
+        xss_target = "http://evil.test/<script>alert(1)</script>"
+        with open(rep_in, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({
+                "target": "http://good.test", "lane": "wp", "action": "auto", "ok": True, "exit": 0,
+                "proxy": "http://p:1", "error": None, "elapsed_ms": 1500,
+                "engine": {
+                    "tool": {"name": "bbhx"}, "ok": True, "action": "auto", "lane": "wp", "target": "http://good.test",
+                    "shell": {"url": "http://good.test/x.php", "type": "activitypub"},
+                    "wpadmin": {"user_login": "bbhx_admin"}, "wp2shell": {"user": "bbhx_second"},
+                    "vuln_hits": [{"id": "gravityforms", "cve": "CVE-2026-19513, CVE-2026-121566"}],
+                    "auto": {"stages": [{"stage": "scan", "status": "ok"}, {"stage": "inject", "status": "ok"},
+                                        {"stage": "cmd", "status": "ok"}]},
+                },
+            }) + "\n")
+            fh.write(json.dumps({
+                "target": xss_target, "lane": "wp", "action": "auto", "ok": False, "exit": 1,
+                "proxy": None, "error": "boom <img src=x onerror=alert(1)>", "elapsed_ms": 300,
+                "engine": {"ok": False, "action": "auto", "target": xss_target,
+                           "wp_pass": "S3cretPass!", "wp_user": "admin", "note": "catatan-biasa",
+                           "key": "panelKey123"},
+            }) + "\n")
+            fh.write(json.dumps({
+                "tool": {"name": "bbhx"}, "ok": True, "action": "cmd", "lane": "wp",
+                "target": "http://raw.test", "shell": {"url": "http://raw.test/s.php"},
+                "elapsed_ms": 1200, "http": {"proxy": "http://p:2"},
+            }) + "\n")
+            fh.write("bukan json\n")
+        rc, out, err, _ = run_cli(["report", rep_in, "-o", rep_out, "--title", "Uji <Laporan>", "--json"], timeout=60)
+        jr = parse_json(out) or {}
+        html_txt = ""
+        if os.path.isfile(rep_out):
+            with open(rep_out, "r", encoding="utf-8") as fh:
+                html_txt = fh.read()
+        rep_ok = (
+            rc == 0 and jr.get("ok") is True and jr.get("rows") == 3 and jr.get("targets") == 3
+            and jr.get("ok_count") == 2 and jr.get("fail_count") == 1 and jr.get("skipped_lines") == 1
+            and ["http://good.test", "http://good.test/x.php"] in jr.get("shells", [])
+            and ["http://raw.test", "http://raw.test/s.php"] in jr.get("shells", [])
+            and ["http://good.test", "bbhx_admin"] in jr.get("admins", [])
+            and ["http://good.test", "bbhx_second"] in jr.get("admins", [])
+            and any(v[0] == "http://good.test" and v[1] == 1 and "CVE-2026-19513" in v[2] for v in jr.get("vulns", []))
+            and len(jr.get("proxies", [])) == 2
+            and html_txt.startswith("<!doctype html>") and "<style>" in html_txt
+            and "<title>Uji &lt;Laporan&gt;</title>" in html_txt
+            and "&lt;script&gt;alert(1)&lt;/script&gt;" in html_txt
+            and "<script>alert(1)</script>" not in html_txt
+            and "<img src=x onerror=alert(1)>" not in html_txt
+            and "http://good.test/x.php" in html_txt and "bbhx_admin" in html_txt and "CVE-2026-19513" in html_txt
+            and "S3cretPass!" not in html_txt and "panelKey123" not in html_txt
+            and "&quot;wp_pass&quot;: &quot;***&quot;" in html_txt and "&quot;key&quot;: &quot;***&quot;" in html_txt
+            and "&quot;note&quot;: &quot;catatan-biasa&quot;" in html_txt
+            and "scan:ok" in html_txt and "<details>" in html_txt
+        )
+        check("report HTML: JSONL swarm + JSON engine mentah + baris invalid dilewati, ringkasan JSON, XSS di-escape, rahasia dimask",
+              rep_ok, f"exit={rc} rows={jr.get('rows')} targets={jr.get('targets')} ok={jr.get('ok_count')} "
+                      f"fail={jr.get('fail_count')} shells={len(jr.get('shells', []))} admins={len(jr.get('admins', []))} "
+                      f"proxies={len(jr.get('proxies', []))} html={len(html_txt)} err={err.strip()[:80]}")
+        rep_out2 = os.path.join(rep_tmp, "laporan2.html")
+        rc2, out2, err2, _ = run_cli(["report", rep_in, "-o", rep_out2, "--no-raw", "--no-color"], timeout=60)
+        html2 = ""
+        if os.path.isfile(rep_out2):
+            with open(rep_out2, "r", encoding="utf-8") as fh:
+                html2 = fh.read()
+        rep_out2b = os.path.join(rep_tmp, "laporan2b.html")
+        rc2b, out2b, err2b, _ = run_cli(["report", rep_in, "-o", rep_out2b, "--no-redact", "--no-color"], timeout=60)
+        html2b = ""
+        if os.path.isfile(rep_out2b):
+            with open(rep_out2b, "r", encoding="utf-8") as fh:
+                html2b = fh.read()
+        rep_ok2 = (rc2 == 0 and "report ditulis" in out2 and "<details>" not in html2
+                   and "S3cretPass!" not in html2
+                   and rc2b == 0 and "<details>" in html2b
+                   and "S3cretPass!" in html2b and "panelKey123" in html2b)
+        miss = os.path.join(rep_tmp, "tidak-ada.jsonl")
+        bad_rep_in = os.path.join(rep_tmp, "invalid.jsonl")
+        with open(bad_rep_in, "w", encoding="utf-8") as fh:
+            fh.write("bukan json\n{}\n")
+        rc3, out3, err3, _ = run_cli(["report", miss, "-o", rep_out2], timeout=30)
+        rc4, out4, err4, _ = run_cli(["report", bad_rep_in, "-o", rep_out2], timeout=30)
+        rc5, out5, err5, _ = run_cli(["report", "--help"], timeout=30)
+        rep_ok3 = (rc3 == 1 and "tidak ditemukan" in err3 and rc4 == 1 and "tidak ada baris" in err4
+                   and rc5 == 0 and "bbhx report" in out5 and "--no-redact" in out5
+                   and report_mod.redact_secrets({"a": {"wp_pass": "x", "user": "u"}, "key": "k", "ok": 1})
+                   == {"a": {"wp_pass": "***", "user": "u"}, "key": "***", "ok": 1})
+        check("report: --no-raw/--no-redact, file hilang/input invalid exit 1, --help, redact_secrets unit",
+              rep_ok2 and rep_ok3,
+              f"rc2={rc2} no_raw={('<details>' not in html2)} rc3={rc3} rc4={rc4} rc5={rc5}")
+        shutil.rmtree(rep_tmp, ignore_errors=True)
     finally:
         for srv in (site, proxy, proxy2, php_srv, shell_srv, waf_srv):
             try:

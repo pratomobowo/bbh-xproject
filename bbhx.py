@@ -14,6 +14,7 @@ Pemakaian:
     python bbhx.py swarm -f targets.txt -a auto --workers 8 --jsonl out.jsonl
                                                      # multi-target paralel (resume, proxy pool, auto-lane)
     python bbhx.py tty -u http://site.com [--shell URL]  # terminal interaktif lewat HTTP shell (cd, upload/download)
+    python bbhx.py report hasil.jsonl -o report.html # laporan HTML mandiri dari JSONL swarm/engine
     python bbhx.py wp --help                         # bantuan (dari PHP)
 
 Env:
@@ -65,6 +66,12 @@ def is_tty(argv: list[str]) -> bool:
     """`python bbhx.py [--no-color] tty ...` -> terminal interaktif Python lewat HTTP shell."""
     rest = [a for a in argv if a not in UI_FLAGS]
     return bool(rest) and rest[0] == "tty"
+
+
+def is_report(argv: list[str]) -> bool:
+    """`python bbhx.py [--no-color] report ...` -> laporan HTML mandiri dari JSONL/JSON."""
+    rest = [a for a in argv if a not in UI_FLAGS]
+    return bool(rest) and rest[0] == "report"
 
 
 def interactive_target(argv: list[str]) -> tuple[bool, str | None]:
@@ -211,6 +218,10 @@ def main(argv: list[str] | None = None) -> int:
     if is_tty(argv):
         from bbhxlib import tty
         return tty.run_tty(argv, _HERE)
+
+    if is_report(argv):
+        from bbhxlib import report
+        return report.run_report(argv, _HERE)
 
     is_menu, lane = interactive_target(argv)
     if not is_menu:
