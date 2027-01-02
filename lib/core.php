@@ -315,13 +315,19 @@ function bbhx_json_is_ok($action, array $data, $lastBad = null) {
     if (array_key_exists($key, $data)) {
         $v = $data[$key];
         if ($v === null) return false;
-        if (is_array($v) && array_key_exists('ok', $v)) return (bool) $v['ok'];
-        if ($action === 'brute') return !empty($v);
+        if (is_array($v) && array_key_exists('ok', $v) && (bool) $v['ok']) return true;
+        // fallback cross-lane: php2shell gagal tapi wp auto (record `auto`) sukses
+        if ($action === 'php2shell' && isset($data['auto']) && is_array($data['auto']) && !empty($data['auto']['ok'])) return true;
         if ($action === 'auto' || $action === 'exploit') {
+            if (!is_array($v)) return false;
             if (!empty($v['dry_run'])) return true;
             if (!empty($v['shell'])) return true;
-            return (isset($v['ics_inject']['status']) && $v['ics_inject']['status'] === 'ok');
+            if (isset($v['ics_inject']['status']) && $v['ics_inject']['status'] === 'ok') return true;
+            if (isset($v['fallback']) && is_array($v['fallback']) && !empty($v['fallback']['ok'])) return true;
+            return false;
         }
+        if (is_array($v) && array_key_exists('ok', $v)) return false;
+        if ($action === 'brute') return !empty($v);
         return true;
     }
     // key belum sempat di-record (mis. cmd tanpa --cmd, ics patched): gagal kalau ada bad() terakhir

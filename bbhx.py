@@ -112,6 +112,18 @@ def opts_to_argv(opts: dict[str, Any], passthru: list[str] | None = None) -> lis
         args += ["-P", ",".join(pw) if isinstance(pw, list) else str(pw)]
     if opts.get("auto_cmd") is not None:
         args += ["--auto-cmd", str(opts["auto_cmd"])]
+    if opts.get("dry_run"):
+        args.append("--dry-run")
+    if opts.get("auto_full"):
+        args.append("--auto-full")
+    if opts.get("auto_cleanup"):
+        args.append("--auto-cleanup")
+    if opts.get("auto_wipe"):
+        args.append("--auto-wipe")
+    if opts.get("no_fallback"):
+        args.append("--no-fallback")
+    if opts.get("shell_url") is not None:
+        args += ["--shell-url", str(opts["shell_url"])]
     if opts.get("only") is not None:
         args += ["--only", str(opts["only"])]
     if opts.get("skip") is not None:

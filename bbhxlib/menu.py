@@ -234,6 +234,16 @@ def bbhx_menu_choose_wp(opts: dict, url: str) -> dict | None:
             bbhx_menu_eof()
         if s.strip() != "":
             opts["skip"] = s.strip()
+        for key, label in (
+            ("auto_full", "Mode galak --auto-full (kandidat shell, upgrade v4, harvest, wpadmin, persist)? [y/N]: "),
+            ("auto_cleanup", "Cleanup jejak di akhir --auto-cleanup? [y/N]: "),
+            ("auto_wipe", "Wipe shell + jejak di akhir --auto-wipe? [y/N]: "),
+        ):
+            ans = bbhx_menu_prompt("  " + label)
+            if ans is None:
+                bbhx_menu_eof()
+            if ans.strip().lower() in ("y", "ya", "yes", "1"):
+                opts[key] = True
     return opts
 
 

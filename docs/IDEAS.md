@@ -19,13 +19,17 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## 2. Auto full-chain (PHP)
 
-`[ ]`
+`[x]` selesai di branch `hybrid` (`lib/auto.php`, `lib/acquire.php`, `lib/commands.php`, `lib/core.php`, `bbhx.php`; selftest 78 cek, regression 45 cek)
 
-- `auto` sekarang: scan → plan → `acquire_shell` (berhenti di sukses pertama) → info → 1 command.
-- **Fallback cross-lane**: lane `wp` gagal total → cek stack PHP → otomatis coba `php2shell`.
-- **Lanjut setelah shell**: `upgrade` ke shell v4 → `persist` (mu-plugin) → `wpadmin` admin cadangan → `harvest` wp-config/DB → `cmd`/`dump`.
-- Coba semua vektor yang relevan (kumpulin semua shell/akun yang berhasil, pilih yang terbaik) alih-alih berhenti di satu.
-- Tambah opsi `--auto-full` / `--auto-cleanup` biar bisa sekalian bersih-bersih jejak.
+- `auto` default tetap **aman/non-destruktif**: scan → plan → inject (berhenti di shell pertama) → info → cmd.
+- **Fallback cross-lane**:
+  - `wp` gagal total → cek `stack` PHP + Apache vs profil php2shell. Chain p2s cuma dijalankan kalau ada bukti eksplisit (`--probe`, atau `--cmd` + `--fetch`); tanpa itu dicatat `fallback skipped` (profil cocok, alasan butuh flag). Hasil masuk record `auto.fallback` + stage `fallback_php2shell`.
+  - `php2shell` gagal di gate/profile/chain + target WordPress → jalanin `auto` lane wp (record `auto` + `fallback` from php2shell). `--no-fallback` matiin dua arah.
+- **Mode galak (opt-in `--auto-full`)**: `acquire_shell()` mode koleksi ngumpulin semua kandidat shell terverifikasi (maks 6, vektor payload-server berat di-skip kalau sudah ada kandidat) → `auto_pick_shell()` pilih terbaik (versi shell tertinggi, exec_engine sebagai nilai tambah) → upgrade ke v4 bila perlu → `harvest` → `wpadmin` (admin cadangan) → `persist` (default `mu`; `--op` buat mode lain) → `dump` (cuma kalau `--out`/`--tables`) → `cmd`. Semua tahap ada di `auto.stages` + record masing-masing; stage yang gagal di tengah nggak membatalkan tahap lain (soft mode `_soft`).
+- **Bersih-bersih (opt-in)**: `--auto-cleanup` = `cleanup --force` (persist/user/komentar bbhx*/`--paths`) di akhir; `--auto-wipe` = `wipe --force` + best-effort wipe kandidat shell lain (self-delete masing-masing).
+- `--shell-url URL` yang terverifikasi dipakai langsung sebagai kandidat tunggal (tanpa acquire) — berguna buat reuse shell / tes deterministik.
+- JSON: `ok` buat `auto`/`exploit` = `dry_run` || `shell` non-kosong || `ics_inject.ok` || `fallback.ok`; buat `php2shell` = `php2shell.ok` || `auto.ok` (fallback).
+- **Belum dites live**: upgrade v2/v3 → v4 di dalam `--auto-full` (selftest baru unit/integration v4), dan wipe kandidat shell lain (>1 kandidat) di lab (baru lewat kode + unit).
 
 ## 3. Post-exploit lebih galak (aksi baru shell v4 + CLI)
 
@@ -39,7 +43,7 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 - `persist` diperkuat: mu-plugin (default `wp-content/mu-plugins/bbhx-persist.php` atau `--dir`), drop-in `wp-content/advanced-cache.php`, `.user.ini` (`auto_prepend_file`), cron `BBHX_CRON` tiap menit (POSIX); file asing **tidak ditimpa** (dilaporkan `skipped`).
 - `cleanup`: hapus drop-in/`.user.ini`/mu-plugin bertanda bbhx, entry cron bbhx, restore `wp-config.php` dari `.bbhx-bak`, hapus user `bbhx_*`/`bbhx-ap*`/`wp_svc_*` + usermeta, komentar `bbhx*` + commentmeta, file ekstra `--paths`; `wipe` = cleanup + `unlink` file shell sendiri.
 - **Terminal interaktif Python**: `python bbhx.py tty -u URL [--shell URL] [--key K] [--cmd CMD]` — cwd persisten (`cd`, `pwd`), history (`~/.bbhx_tty_history`), builtin download/upload (multipart), auto-reconnect/retry, raw line editor (msvcrt/termios, fallback `input()`), shell URL dari `--shell` atau state file engine (`bbhx_state_<md5(base)>.json` → `shell.url`).
-- **Belum**: auto-`--auto-full` yang manggil harvest/persist dari `auto` (poin 2), pivot ke seluruh RFC1918 (sekarang loopback/local + `--hosts`), cache/user session cleanup selain yang disebut di atas.
+- **Belum**: pivot ke seluruh RFC1918 (sekarang loopback/local + `--hosts`), cache/user session cleanup selain yang disebut di atas.
 
 ## 4. Vektor baru
 
@@ -66,5 +70,6 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## Catatan eksekusi
 
-- Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)** — dua-duanya sudah selesai di branch `hybrid`.
+- Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)**, lalu **2 (auto full-chain: aman default, `--auto-full`, `--auto-cleanup`, `--auto-wipe`, fallback cross-lane)** - tiga-tiganya sudah selesai di branch `hybrid`.
+- Berikutnya (poin 5): **proxy pool + WAF adaptive** (Cloudflare/Imunify detection, backoff, rotasi proxy/UA, opsi impersonate TLS).
 - Semua fitur buat pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites.

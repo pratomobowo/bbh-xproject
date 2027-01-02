@@ -2,7 +2,7 @@
 """bbhx hybrid regression test harness (stdlib-only, lintas OS).
 
 Ngikutin cakupan yang dulu dites manual pakai PowerShell (run_proxy_test.ps1):
-  - selftest teks + JSON (76 cek)
+  - selftest teks + JSON (78 cek)
   - doctor (Python + engine PHP)
   - CLI pass-through Python -> PHP (JSON sama dengan php bbhx.php)
   - JSON exit awal (cmd tanpa --cmd, tanpa URL, lane error, proxy invalid)
@@ -14,6 +14,7 @@ Ngikutin cakupan yang dulu dites manual pakai PowerShell (run_proxy_test.ps1):
   - menu interaktif Python via pipe (banner sekali, opsi lanjutan proxy/stealth/timeout/ua)
   - swarm (multi-target, proxy pool, retry, resume, auto-lane)
   - post-exploit action (harvest/privesc/pivot/persist/cleanup/wipe) via php -S + payload shell v4
+  - auto mode (default aman, --auto-full/--auto-cleanup/--auto-wipe, fallback cross-lane wp <-> php2shell)
   - tty Python (dummy shell handler: verify, --cmd, pipe cd/upload/download, state file, history)
 
 Pakai:
@@ -330,16 +331,16 @@ def main() -> int:
         # ---- 1. selftest teks
         rc, out, err, ms = run_cli(["selftest", "--no-color"], timeout=180)
         plus, minus = out.count("[+]"), out.count("[-]")
-        check("selftest teks 76 hijau", rc == 0 and plus == 76 and minus == 0,
+        check("selftest teks 78 hijau", rc == 0 and plus == 78 and minus == 0,
               f"exit={rc} plus={plus} minus={minus} {int(ms)}ms")
 
         # ---- 2. selftest JSON
         rc, out, err, ms = run_cli(["selftest", "--json"], timeout=180)
         j = parse_json(out)
         st = (j or {}).get("selftest") or {}
-        check("selftest --json ok=true total=76 failed=0",
+        check("selftest --json ok=true total=78 failed=0",
               rc == 0 and j is not None and j.get("ok") is True
-              and st.get("total") == 76 and st.get("failed") == 0,
+              and st.get("total") == 78 and st.get("failed") == 0,
               f"exit={rc} ok={(j or {}).get('ok')} total={st.get('total')} failed={st.get('failed')}")
 
         # ---- 3. doctor
@@ -479,6 +480,16 @@ def main() -> int:
         want = "wp|-u|http://x|stack|--proxy|p|--stealth|--timeout|7|--ua|U"
         check("opts_to_argv: --proxy/--stealth/--timeout/--ua terpetakan", got == want,
               f"got={got}")
+
+        code = ("import bbhx; print('|'.join(bbhx.opts_to_argv({'lane':'wp','url':'http://x','action':'auto',"
+                "'auto_full':True,'auto_cleanup':True,'auto_wipe':True,'no_fallback':True,'dry_run':True,"
+                "'shell_url':'http://x/s.php'})))")
+        cp = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, timeout=20)
+        got2 = _decode(cp.stdout).strip()
+        want2 = ("wp|-u|http://x|auto|--dry-run|--auto-full|--auto-cleanup|--auto-wipe|--no-fallback"
+                 "|--shell-url|http://x/s.php")
+        check("opts_to_argv: --auto-full/--auto-cleanup/--auto-wipe/--no-fallback/--dry-run/--shell-url terpetakan",
+              got2 == want2, f"got={got2}")
 
         # ---- 8. swarm (multi-target paralel, proxy pool, retry, resume, auto-lane)
         sys.path.insert(0, ROOT)
@@ -768,6 +779,106 @@ def main() -> int:
                            and not os.path.exists(os.path.join(post_site, "shell.php")))
                 check("post-exploit wipe --force: self_deleted=true + shell.php terhapus", wipe_ok,
                       f"exit={rc_w} ok={(jw or {}).get('ok')} self_deleted={wv.get('self_deleted')}")
+
+                # ---- 9b. auto mode: default aman, --auto-full, --auto-cleanup, --auto-wipe, fallback cross-lane
+                gen_auto = ("require " + json.dumps(os.path.join(ROOT, "lib", "core.php").replace("\\", "/")) + ";"
+                            "require " + json.dumps(os.path.join(ROOT, "lib", "shell.php").replace("\\", "/")) + ";"
+                            "file_put_contents(" + json.dumps(p_site_php) + ", shell_code(''));")
+                subprocess.run([php, "-r", gen_auto], cwd=ROOT, capture_output=True, timeout=30)
+                with open(os.path.join(post_site, "index.php"), "w", encoding="utf-8") as fh:
+                    fh.write("<?php header('Content-Type: text/html'); ?><html><head><meta name=\"generator\" "
+                             "content=\"WordPress 7.2\"></head><body><link rel=stylesheet href=\"/wp-content/a.css\">x</body></html>")
+                with open(os.path.join(post_site, "extra.txt"), "w", encoding="utf-8") as fh:
+                    fh.write("x")
+                mu_a = os.path.join(post_site, "wp-content", "mu-plugins", "bbhx-persist.php")
+                extra_a = os.path.join(post_site, "extra.txt")
+
+                def auto_action(extra: list[str], timeout: int = 120) -> tuple[int, dict | None]:
+                    rc0, out0, err0, _ = run_cli(
+                        ["wp", "-u", post_url, "auto", "--shell-url", post_shell, "--json", "--timeout", "20"] + extra,
+                        timeout=timeout)
+                    return rc0, parse_json(out0)
+
+                # 9b-1. default aman (non-destruktif)
+                rc_a, ja = auto_action([])
+                av = (ja or {}).get("auto") or {}
+                ast = {s.get("stage"): s.get("status") for s in (av.get("stages") or [])}
+                auto_safe_ok = (rc_a == 0 and (ja or {}).get("ok") is True and av.get("ok") is True
+                                and av.get("full") is False and av.get("cleanup") is False and av.get("wipe") is False
+                                and ast.get("inject") == "ok" and ast.get("info") == "ok" and ast.get("cmd") == "ok"
+                                and not any(k in ast for k in ("harvest", "wpadmin", "persist", "dump", "upgrade", "cleanup", "wipe"))
+                                and not os.path.exists(mu_a)
+                                and (av.get("shell") or {}).get("url") == post_shell
+                                and (ja or {}).get("auto_cmd", {}).get("cmd") == "whoami")
+                check("auto default aman: --shell-url -> info + cmd saja (tanpa harvest/wpadmin/persist)", auto_safe_ok,
+                      f"exit={rc_a} ok={(ja or {}).get('ok')} stages={ast}")
+
+                # 9b-2. --auto-full + --auto-cleanup
+                rc_b, jb = auto_action(["--auto-full", "--auto-cleanup", "--paths", "extra.txt"])
+                bv = (jb or {}).get("auto") or {}
+                bst = {s.get("stage"): s.get("status") for s in (bv.get("stages") or [])}
+                bh = (jb or {}).get("harvest") or {}
+                bp = (jb or {}).get("persist") or {}
+                auto_full_ok = (rc_b == 0 and (jb or {}).get("ok") is True and bv.get("ok") is True
+                                and bv.get("full") is True and bv.get("cleanup") is True and bv.get("wipe") is False
+                                and bst.get("upgrade") == "skip" and bst.get("harvest") == "ok"
+                                and bst.get("wpadmin") in ("ok", "fail") and bst.get("persist") == "ok"
+                                and bst.get("dump") == "skip" and bst.get("cmd") == "ok" and bst.get("cleanup") == "ok"
+                                and bh.get("ok") is True and bool((bh.get("wp_config") or {}).get("found"))
+                                and "bbhx-persist.php" in str(bp.get("path", ""))
+                                and not os.path.exists(mu_a) and not os.path.exists(extra_a))
+                check("auto --auto-full --auto-cleanup: harvest + wpadmin + persist(mu) + cleanup, tanpa dump", auto_full_ok,
+                      f"exit={rc_b} ok={(jb or {}).get('ok')} stages={bst} persist={bp.get('path')}")
+
+                # 9b-3. fallback php2shell -> wp auto (target WP + php2shell gagal di gate/profile)
+                rc_f, out_f, err_f, _ = run_cli(["php2shell", "-u", post_url, "--shell-url", post_shell,
+                                                 "--json", "--timeout", "20"], timeout=120)
+                jf = parse_json(out_f) or {}
+                afv = jf.get("auto") or {}
+                fb = afv.get("fallback") or {}
+                fb_ok = (rc_f == 0 and jf.get("ok") is True and (jf.get("php2shell") or {}).get("ok") is False
+                         and afv.get("ok") is True and fb.get("from") == "php2shell" and fb.get("to") == "wp"
+                         and fb.get("ok") is True and (afv.get("shell") or {}).get("url") == post_shell)
+                check("fallback php2shell -> wp auto: gate/profile gagal + target WP -> auto sukses", fb_ok,
+                      f"exit={rc_f} ok={jf.get('ok')} fallback={fb} p2s={(jf.get('php2shell') or {}).get('stage')}")
+
+                rc_n, out_n, _, _ = run_cli(["php2shell", "-u", post_url, "--shell-url", post_shell, "--no-fallback",
+                                             "--json", "--timeout", "20"], timeout=60)
+                jn = parse_json(out_n) or {}
+                fb_no_ok = (rc_n == 1 and jn.get("ok") is False and "auto" not in jn
+                            and (jn.get("php2shell") or {}).get("ok") is False)
+                check("--no-fallback: php2shell gagal tidak fallback ke wp auto (exit 1)", fb_no_ok,
+                      f"exit={rc_n} ok={jn.get('ok')} keys_auto={'auto' in jn}")
+
+                # 9b-4. fallback wp -> php2shell: profil cocok tapi tanpa --probe / --cmd+--fetch -> skip (aman)
+                rc_w2, out_w2, _, _ = run_cli(["wp", "-u", php_url, "auto", "--workers", "1", "--retries", "1",
+                                               "--json", "--timeout", "5"], timeout=180)
+                jw2 = parse_json(out_w2) or {}
+                awv = jw2.get("auto") or {}
+                wfb = awv.get("fallback") or {}
+                wst = {s.get("stage"): s.get("status") for s in (awv.get("stages") or [])}
+                fb_skip_ok = (rc_w2 == 1 and jw2.get("ok") is False and wfb.get("from") == "wp"
+                              and wfb.get("to") == "php2shell" and wfb.get("skipped") is True
+                              and wfb.get("ok") is False and wst.get("fallback_php2shell") == "skip"
+                              and "php2shell" not in jw2)
+                check("fallback wp -> php2shell: profil cocok tapi tanpa --probe/--cmd+--fetch -> skip", fb_skip_ok,
+                      f"exit={rc_w2} ok={jw2.get('ok')} fallback={wfb} stages={wst}")
+
+                # 9b-5. --auto-full --auto-wipe: jejak + shell sendiri dihapus, laporan tetap sukses
+                rc_wi, jwi = auto_action(["--auto-full", "--auto-wipe"])
+                wiv = (jwi or {}).get("auto") or {}
+                wist = {s.get("stage"): s.get("status") for s in (wiv.get("stages") or [])}
+                wipe_detail = str(next((s.get("detail") for s in (wiv.get("stages") or [])
+                                        if s.get("stage") == "wipe"), ""))
+                auto_wipe_ok = (rc_wi == 0 and (jwi or {}).get("ok") is True and wiv.get("ok") is True
+                                and wiv.get("wipe") is True and wist.get("wipe") == "ok"
+                                and "self_deleted=ya" in wipe_detail
+                                and not os.path.exists(os.path.join(post_site, "shell.php"))
+                                and not os.path.exists(mu_a)
+                                and (jwi.get("shell") or {}).get("url") == post_shell
+                                and (wiv.get("shell") or {}).get("url") == post_shell)
+                check("auto --auto-full --auto-wipe: wipe --force hapus shell + persist, JSON tetap ok", auto_wipe_ok,
+                      f"exit={rc_wi} ok={(jwi or {}).get('ok')} stages={wist}")
         else:
             print("[SKIP] post-exploit: PHP gak ketemu")
 
