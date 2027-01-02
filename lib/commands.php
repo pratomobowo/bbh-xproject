@@ -1237,6 +1237,12 @@ function cmd_cleanup_wipe(Http $h, array $opts, $wipe) {
     if ($wipe) {
         if (!empty($j['self_deleted'])) ok('shell dihapus: ' . ($j['self'] ?? ''));
         else warn('shell gagal dihapus otomatis: ' . ($j['self'] ?? '?') . ' (hapus manual)');
+        // state lokal cuma nunjuk shell yang udah dihapus -> bersihin biar gak nyimpen URL mati
+        $stNow = load_state($h->base);
+        if (!empty($j['self_deleted']) && is_file(state_file($h->base))
+            && (empty($stNow['shell']['url']) || (string) $stNow['shell']['url'] === $shellUrl)) {
+            @unlink(state_file($h->base));
+        }
     }
     record($action, $j);
     return true;

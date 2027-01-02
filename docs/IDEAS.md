@@ -29,7 +29,11 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 - **Bersih-bersih (opt-in)**: `--auto-cleanup` = `cleanup --force` (persist/user/komentar bbhx*/`--paths`) di akhir; `--auto-wipe` = `wipe --force` + best-effort wipe kandidat shell lain (self-delete masing-masing).
 - `--shell-url URL` yang terverifikasi dipakai langsung sebagai kandidat tunggal (tanpa acquire) — berguna buat reuse shell / tes deterministik.
 - JSON: `ok` buat `auto`/`exploit` = `dry_run` || `shell` non-kosong || `ics_inject.ok` || `fallback.ok`; buat `php2shell` = `php2shell.ok` || `auto.ok` (fallback).
-- **Belum dites live**: upgrade v2/v3 → v4 di dalam `--auto-full` (selftest baru unit/integration v4), dan wipe kandidat shell lain (>1 kandidat) di lab (baru lewat kode + unit).
+- **Terverifikasi live di lab** (WP 7.2 SQLite + GF 3.2.2 + mu-plugin simulasi `upload_mimes` php, `php -S 127.0.0.1:8080`, 2027-01-03):
+  - `auto --only gravityforms --auto-full --auto-wipe --timeout 90 --json` → `ok=true`, stages `scan ok → inject ok (uploads/2027/01/bbhx.php, copy_post_image .php) → info ok (shell v4, shell_exec) → upgrade skip → harvest ok (wp-config ketemu) → wpadmin ok (bbhx_* administrator) → persist ok (mu) → dump skip → cmd ok (whoami) → wipe ok (self_deleted=ya)`; setelah wipe: shell media + mu-plugin persist + state lokal (`bbhx_state_*.json`) hilang. Catatan: item `db` wipe di lab `skipped` (lab SQLite; `mysqli` gak bisa connect ke MySQL root) → user `bbhx_*` di DB lab dibersihkan manual saat bersih-bersih.
+  - **Upgrade v3 → v4 di dalam `--auto-full`**: shell v3 disimulasikan dari kode shell v4 dgn `'shell_version' => 3` (`uploads/2027/01/oldshell-v3.php`) + `--shell-url` → `info shell v3` → stage `upgrade ok v3 -> v4 in-place` → `harvest/wpadmin/persist/cmd/wipe` semua ok, shell self-deleted. Shell v2 asli (tanpa aksi `info` JSON) tetap gak bisa di-upgrade lewat `write` (harus pasang ulang).
+  - **Fix dari temuan live**: `try_gravityforms()` kini probe kandidat `gf_cpi_landing_urls()` (media dir) DULU kalau form punya `post_image_field` — sebelumnya submit sync pertama udah memicu `create_post` → `copy_post_image` (shell media dir jadi) tapi gak dicek, lalu `gf_try_copy_post_image()` submit lagi → file kembar `bbhx1.php` yang lolos dari wipe. Setelah fix: 1 submit, `gravityforms` + `gravityforms_cpi` sama-sama nunjuk `uploads/2027/01/bbhx.php`, wipe bersih tanpa sisa. `cmd_cleanup_wipe()` juga hapus state lokal setelah `self_deleted`.
+  - **Belum dites live**: wipe kandidat shell lain (>1 kandidat dalam satu run, mis. multi-vektor) — baru lewat kode + unit.
 
 ## 3. Post-exploit lebih galak (aksi baru shell v4 + CLI)
 
@@ -82,6 +86,6 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 - Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)**, lalu **2 (auto full-chain: aman default, `--auto-full`, `--auto-cleanup`, `--auto-wipe`, fallback cross-lane)** - tiga-tiganya sudah selesai di branch `hybrid`.
 - Poin 5 (**proxy pool + WAF adaptive**: deteksi Cloudflare/Imunify/Wordfence/429, backoff, rotasi proxy/UA, statistik `http.waf`) juga sudah selesai.
 - Poin 6 (**report HTML mandiri** dari JSONL swarm/JSON engine, escape XSS, redaksi rahasia) juga sudah selesai.
-- Poin 4 (**vektor baru: Gravity Forms CVE-2026-121566 `copy_post_image` / CVE-2026-118130 `upload_tmp_file`, generic config/backup scanner `.env`/`.git`/`*.sql`/pingback SSRF**) juga sudah selesai.
-- Berikutnya: opsional `curl_cffi` buat impersonate TLS/JA3, atau chain `--auto-full` buat vektor copy_post_image.
+- Poin 4 (**vektor baru: Gravity Forms CVE-2026-121566 `copy_post_image` / CVE-2026-118130 `upload_tmp_file`, generic config/backup scanner `.env`/`.git`/`*.sql`/pingback SSRF**) juga sudah selesai, dan chain `--auto-full` penuh untuk vektor `copy_post_image` (termasuk upgrade shell v3 → v4 in-place + wipe) sudah diverifikasi live di lab.
+- Berikutnya: opsional `curl_cffi` buat impersonate TLS/JA3, atau vektor CVE baru dari plugin lab lain.
 - Semua fitur buat pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites.
