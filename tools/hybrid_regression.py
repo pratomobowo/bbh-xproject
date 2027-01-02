@@ -358,16 +358,16 @@ def main() -> int:
         # ---- 1. selftest teks
         rc, out, err, ms = run_cli(["selftest", "--no-color"], timeout=180)
         plus, minus = out.count("[+]"), out.count("[-]")
-        check("selftest teks 84 hijau", rc == 0 and plus == 84 and minus == 0,
+        check("selftest teks 88 hijau", rc == 0 and plus == 88 and minus == 0,
               f"exit={rc} plus={plus} minus={minus} {int(ms)}ms")
 
         # ---- 2. selftest JSON
         rc, out, err, ms = run_cli(["selftest", "--json"], timeout=180)
         j = parse_json(out)
         st = (j or {}).get("selftest") or {}
-        check("selftest --json ok=true total=84 failed=0",
+        check("selftest --json ok=true total=88 failed=0",
               rc == 0 and j is not None and j.get("ok") is True
-              and st.get("total") == 84 and st.get("failed") == 0,
+              and st.get("total") == 88 and st.get("failed") == 0,
               f"exit={rc} ok={(j or {}).get('ok')} total={st.get('total')} failed={st.get('failed')}")
 
         # ---- 3. doctor
@@ -1154,10 +1154,21 @@ def main() -> int:
                     and misc12.get("env") is True and misc12.get("git") is True
                     and "dump.sql" in (misc12.get("sql") or [])
                     and misc12.get("pingback") is True
-                    and "CVE-2026-121566" in gf_cves12 and "CVE-2026-118130" in gf_cves12)
-            check("scan: .env/.git/.sql bocor + pingback + vuln gravityforms 121566+118130 (3.2.2)", ok12,
+                    and "CVE-2026-121566" in gf_cves12 and "CVE-2026-118130" not in gf_cves12)
+            check("scan: .env/.git/.sql bocor + pingback + vuln gravityforms 121566 (3.2.2; 118130 fixed 3.2.2)", ok12,
                   f"exit={rc12} ready={gf_ready} env={misc12.get('env')} git={misc12.get('git')} "
                   f"sql={misc12.get('sql')} pb={misc12.get('pingback')} gf=[{gf_cves12}] err={err12.strip()[:80]}")
+            with open(os.path.join(gf_site, "wp-content", "plugins", "gravityforms", "change_log.txt"), "w", encoding="utf-8") as fh:
+                fh.write("### 3.2.1 | 2026-10-01\n- stuff\n### 3.2.0 | 2026-09-01\n")
+            rc12b, out12b, err12b, ms12b = run_cli(["scan", "-u", gf_url, "--json", "--timeout", "20"], timeout=180)
+            j12b = parse_json(out12b)
+            vulns12b = (j12b or {}).get("vulns") or []
+            gf_cves12b = " ".join(str(v.get("cve", "")) for v in vulns12b if str(v.get("target", "")).startswith("gravityforms"))
+            ok12b = (rc12b == 0 and j12b is not None
+                     and "CVE-2026-121566" in gf_cves12b and "CVE-2026-118130" in gf_cves12b
+                     and "CVE-2026-19513" in gf_cves12b)
+            check("scan: vuln gravityforms 3.2.1 kena 121566+118130+19513", ok12b,
+                  f"exit={rc12b} gf=[{gf_cves12b}] err={err12b.strip()[:80]}")
     finally:
         for srv in (site, proxy, proxy2, php_srv, shell_srv, waf_srv):
             try:

@@ -2068,12 +2068,15 @@ function cmd_selftest() {
         && starts_with($gfPoly, "\xFF\xD8") && has($gfPoly, '<?php') && has($gfPoly, 'bbhx');
     $okGfAsync ? ok('gf async parse + polyglot JPEG OK') : bad('gf async/polyglot: ' . json_encode([$gfAsync, $gfAsyncBad]));
     // 10g2) gravityforms CVE-2026-121566/118130: vuln matching + oracle state parse + REST signed URL + cpi landing + post_image parse
+    $gfCves1 = array_column(vuln_hits(['gravityforms' => ['version' => '3.2.1']], null), 'cve');
     $gfCves2 = array_column(vuln_hits(['gravityforms' => ['version' => '3.2.2']], null), 'cve');
     $gfCves3 = array_column(vuln_hits(['gravityforms' => ['version' => '3.2.3']], null), 'cve');
-    (in_array('CVE-2026-121566', $gfCves2, true) && in_array('CVE-2026-118130', $gfCves2, true)
+    (in_array('CVE-2026-121566', $gfCves1, true) && in_array('CVE-2026-118130', $gfCves1, true)
+        && in_array('CVE-2026-19513', $gfCves1, true)
+        && in_array('CVE-2026-121566', $gfCves2, true) && !in_array('CVE-2026-118130', $gfCves2, true)
         && !in_array('CVE-2026-19513', $gfCves2, true) && empty($gfCves3))
-        ? ok('vuln: gravityforms 3.2.2 kena 121566+118130 (19513 udh ditambal 3.2.2), 3.2.3 bersih')
-        : bad('vuln: gravityforms cve 121566/118130 matching: ' . json_encode([$gfCves2, $gfCves3]));
+        ? ok('vuln: gravityforms 3.2.1 kena 121566+118130+19513, 3.2.2 kena 121566 saja (118130 fix 3.2.2), 3.2.3 bersih')
+        : bad('vuln: gravityforms cve 121566/118130 matching: ' . json_encode([$gfCves1, $gfCves2, $gfCves3]));
     $gfAjaxBody = '<!-- gf:json_start -->' . json_encode(['success' => true, 'data' => ['form_markup' =>
         "<input type='hidden' name='state_2' value='" . base64_encode(json_encode([json_encode(['form_id' => 'abc', 'url' => ['aaa', 'bbb']]), 'sig', 1])) . "' />"]]) . '<!-- gf:json_end -->';
     $gfOraUrl = gf_oracle_state_url($gfAjaxBody, 2);
@@ -2107,6 +2110,47 @@ function cmd_selftest() {
         && ($gfpic[0]['values']['input_3'] ?? '') === 'bbhx')
         ? ok('gf_parse_forms post_image OK (post_image_field=2, state hash, rules php, required dummy)')
         : bad('gf_parse_forms post_image: ' . json_encode($gfpic));
+    // 10g3) gravityforms CVE-2026-118130: rules empty segment + field hidden + gform_uploaded_files + tmp URL
+    $rp1 = gf_rules_parse('Accepted file types: jpg, , Max. file size: 40 MB.');
+    $rp2 = gf_rules_parse('Accepted file types: jpg, Max. file size: 40 MB.');
+    $rp3 = gf_rules_parse('Accepted file types: jpg, .');
+    $rp4 = gf_rules_parse('Accepted file types: , jpg, Max. file size: 40 MB.');
+    $rp5 = gf_rules_parse('Accepted file types: jpg.');
+    ($rp1['empty_segment'] === true && $rp1['allowed'] === ['jpg']
+        && $rp2['empty_segment'] === false && $rp2['allowed'] === ['jpg']
+        && $rp3['empty_segment'] === true && $rp3['allowed'] === ['jpg']
+        && $rp4['empty_segment'] === true && $rp4['allowed'] === ['jpg']
+        && $rp5['empty_segment'] === false && $rp5['allowed'] === ['jpg'])
+        ? ok('gf_rules_parse OK (empty segment "jpg, ," / "jpg, ." / ", jpg" terdeteksi; "jpg," & "jpg." polos tidak)')
+        : bad('gf_rules_parse: ' . json_encode([$rp1, $rp2, $rp3, $rp4, $rp5]));
+    $gfTmpHtml = "<form method='post' enctype='multipart/form-data' id='gform_1' action='/?page_id=17' data-formid='1' novalidate>"
+        . "<input type='hidden' name='state_1' value='" . $gfState . "' />"
+        . "<div id='field_1_1' class='gfield gfield--type-fileupload gfield_visibility_hidden'>"
+        . "<input name='input_1' id='input_1_1' type='file' /><span id='gfield_upload_rules_1_1'>Accepted file types: jpg, , Max. file size: 40 MB.</span></div>"
+        . "<div id='field_1_2' class='gfield gfield--type-text'><input name='input_2' id='input_1_2' type='text' aria-required='true' /></div></form>";
+    $gft = gf_parse_forms($gfTmpHtml, 'http://x/?page_id=17');
+    (count($gft) === 1 && ($gft[0]['empty_segment'] ?? false) === true && ($gft[0]['field_hidden'] ?? false) === true
+        && ($gft[0]['rules_allowed'] ?? []) === ['jpg'] && ($gft[0]['dir_hash'] ?? '') === '7d991c557974487d4a9e6994dac13eec')
+        ? ok('gf_parse_forms 118130 OK (empty_segment=true, field_hidden=true, rules jpg, dir_hash)')
+        : bad('gf_parse_forms 118130: ' . json_encode($gft));
+    $upJson = json_encode(['input_1' => [['uploaded_filename' => 'bbhx.php', 'temp_filename' => '6b39414e395e2_input_1_abc.php', 'id' => '1']]]);
+    $upHtmlA = "<input type='hidden' name='gform_uploaded_files' id='gform_uploaded_files_1' value='" . htmlspecialchars($upJson, ENT_QUOTES) . "' />";
+    $upHtmlB = "<input value='" . $upJson . "' type='hidden' id='gform_uploaded_files_1' name='gform_uploaded_files' />";
+    $upA = gf_parse_uploaded_files($upHtmlA); $upB = gf_parse_uploaded_files($upHtmlB);
+    (($upA['input_1'][0]['temp_filename'] ?? '') === '6b39414e395e2_input_1_abc.php'
+        && ($upA['input_1'][0]['uploaded_filename'] ?? '') === 'bbhx.php'
+        && ($upB['input_1'][0]['temp_filename'] ?? '') === '6b39414e395e2_input_1_abc.php'
+        && gf_parse_uploaded_files('<html>gak ada</html>') === []
+        && gf_parse_uploaded_files("<input name='gform_uploaded_files' value='bukan json' />") === [])
+        ? ok('gf_parse_uploaded_files OK (entity & urutan attr beda; json invalid/kosong -> [])')
+        : bad('gf_parse_uploaded_files: ' . json_encode([$upA, $upB]));
+    $tmpCfg = ['form_id' => '1', 'dir_hash' => '7d991c557974487d4a9e6994dac13eec'];
+    $tmpUrl = gf_tmp_landing_url('http://x.test/wp-content/uploads/', $tmpCfg, '6b39_input_1_abc.php');
+    (($tmpUrl === 'http://x.test/wp-content/uploads/gravity_forms/1-7d991c557974487d4a9e6994dac13eec/tmp/6b39_input_1_abc.php')
+        && gf_tmp_landing_url('http://x.test/wp-content/uploads', $tmpCfg, '../x.php') === ''
+        && gf_tmp_landing_url('http://x.test/wp-content/uploads', ['form_id' => '1', 'dir_hash' => 'zz'], 'a.php') === '')
+        ? ok('gf_tmp_landing_url OK (gravity_forms/<form>-<hash>/tmp/<temp>; traversal/hash invalid ditolak)')
+        : bad('gf_tmp_landing_url: ' . var_export($tmpUrl, true));
     // 10h) wp-rocket: matching versi + beacon data parse + hosted link + font URL + lint server TLS
     $wrHits = array_column(vuln_hits(['wp-rocket' => ['version' => '3.24.1']], null), 'slug');
     $wrSafe = vuln_hits(['wp-rocket' => ['version' => '3.24.2']], null);
