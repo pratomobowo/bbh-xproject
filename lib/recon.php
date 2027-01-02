@@ -327,7 +327,8 @@ function find_uploads(Http $h, $homeBody) {
 }
 
 function misc_checks(Http $h) {
-    $c = ['xmlrpc' => false, 'wp_json' => false, 'rest_batch' => false, 'debug_log' => false, 'config_backups' => []];
+    $c = ['xmlrpc' => false, 'wp_json' => false, 'rest_batch' => false, 'debug_log' => false, 'config_backups' => [],
+          'env' => false, 'git' => false, 'sql' => [], 'pingback' => false];
     $x = $h->request($h->u('/xmlrpc.php'));
     $c['xmlrpc'] = ($x['code'] === 200 || $x['code'] === 405 || has($x['body'], 'XML-RPC'));
     $j = $h->request($h->u('/wp-json/'));
@@ -343,6 +344,29 @@ function misc_checks(Http $h) {
     foreach (['wp-config.php.bak', 'wp-config.bak', 'wp-config.txt', 'wp-config.php~', '.wp-config.php.swp', 'wp-config.php.old', 'wp-config.php.save', 'wp-config.inc'] as $f) {
         $r = $h->request($h->u('/' . $f));
         if ($r['code'] === 200 && !has($r['headers']['content-type'] ?? '', 'text/html')) $c['config_backups'][] = $f;
+    }
+    // .env exposure (kalau server ke-serve; content-type html = 404 page -> skip)
+    $e = $h->request($h->u('/.env'));
+    $c['env'] = ($e['code'] === 200 && strlen(trim((string) $e['body'])) > 0 && !has($e['headers']['content-type'] ?? '', 'text/html'));
+    // .git exposure (HEAD "ref:" atau config "[core]")
+    $gh = $h->request($h->u('/.git/HEAD'));
+    $gc = $h->request($h->u('/.git/config'));
+    $c['git'] = (($gh['code'] === 200 && has($gh['body'], 'ref:')) || ($gc['code'] === 200 && has($gc['body'], '[core]')));
+    // SQL dump (.sql) bocor
+    foreach (['dump.sql', 'database.sql', 'wordpress.sql', 'wp.sql', 'db.sql', 'site.sql', 'backup.sql', 'data.sql'] as $f) {
+        $r = $h->request($h->u('/' . $f));
+        if ($r['code'] === 200 && preg_match('/(CREATE TABLE|INSERT INTO|-- MySQL|phpMyAdmin|DROP TABLE)/i', substr((string) $r['body'], 0, 3000))) $c['sql'][] = $f;
+    }
+    // xmlrpc pingback SSRF: pingback.ping -> server fetch source URL (bukti pingback aktif)
+    if ($c['xmlrpc']) {
+        $src = $h->base . '/?p=1&bbhx=pingback';
+        $tgt = $h->base . '/?p=1';
+        $xml = '<?xml version="1.0"?><methodCall><methodName>pingback.ping</methodName><params>'
+            . '<param><value><string>' . $src . '</string></value></param>'
+            . '<param><value><string>' . $tgt . '</string></value></param>'
+            . '</params></methodCall>';
+        $pb = $h->request($h->u('/xmlrpc.php'), $xml, null, ['Content-Type: text/xml']);
+        $c['pingback'] = ($pb['code'] === 200 && has($pb['body'], 'methodResponse'));
     }
     return $c;
 }
@@ -369,6 +393,8 @@ function vuln_db() {
             ['slug' => 'the-events-calendar', 'max' => '6.17.3', 'title' => 'The Events Calendar: komentar wp:legacy-widget -> gadget Lazy_Post_Collection (array_map callback) / callable "classes" -> wp_update_user reset admin unauth', 'cve' => 'CVE-2026-78006', 'type' => 'Comment -> Admin/RCE'],
             ['slug' => 'activitypub', 'max' => '9.4.3', 'title' => 'ActivityPub: komentar block activitypub/emoji -> remote media cache nyimpan file .php (Content-Disposition + nama 256 char bikin rename .webp gagal) unauth', 'cve' => 'CVE-2026-131965', 'type' => 'Comment -> Upload/RCE'],
             ['slug' => 'gravityforms', 'max' => '3.2.1', 'title' => 'Gravity Forms: submit form/multifile unauth nulis file (polyglot image+PHP) ke uploads/gravity_forms/<form>-<wp_hash>/tmp+<y>/<m> dgn nama asli; >= 3.2.2 gate wp_check_filetype (mimes WP) bikin .php cuma lolos kalau site nambah upload_mimes', 'cve' => 'CVE-2026-19513', 'type' => 'Upload -> File write/RCE-ish'],
+            ['slug' => 'gravityforms', 'max' => '3.2.2', 'title' => 'Gravity Forms: copy_post_image (create_post -> media_handle_upload) nge-copy file URL field post_image ke wp_upload_dir() <Y>/<M> tanpa validasi ekstensi = .php mendarat+eksekusi (butuh form post + REST v1 default key via wp_hash oracle admin-ajax; fixed 3.2.3)', 'cve' => 'CVE-2026-121566', 'type' => 'Post image copy -> RCE'],
+            ['slug' => 'gravityforms', 'max' => '3.2.2', 'title' => 'Gravity Forms: upload_tmp_file bypass ekstensi (empty allow-list segment; deny-list dicek ke raw filename vs sanitize_file_name; allow-list matiin cek MIME) = unauth arbitrary file upload (fixed 3.2.3)', 'cve' => 'CVE-2026-118130', 'type' => 'Upload -> RCE'],
             ['slug' => 'wp-rocket', 'max' => '3.24.1', 'title' => 'WP Rocket: beacon rocket_beacon (nopriv) simpan preload_fonts URL attacker -> Host Fonts Locally download CSS/font attacker -> nulis file ngikut path+ekstensi URL apa adanya (.php) = RCE unauth', 'cve' => 'CVE-2026-125812', 'type' => 'Beacon -> RCE'],
             ['slug' => 'locateandfilter', 'max' => '1.7.1', 'title' => 'LocateAndFilter: nonce check preview partial + getMarkers dikomentari -> marker PHP ketulis ke cache-preview.json lalu di-include get_local_file_contents() = RCE unauth (Linux)', 'cve' => 'CVE-2026-116625', 'type' => 'Cache include -> RCE'],
             ['slug' => 'ics-calendar', 'max' => '12.3.2', 'title' => 'ICS Calendar: AJAX r34ics_ajax (nopriv) key invalid js_args[args] gak di-unset + extract() di display_calendar -> args mentah (title/url/view) = feed ICS external/SSRF + konten attacker; print+ajax_key nimpa opsi r34ics_ajax_args_<hex> (bukan RCE)', 'cve' => 'belum ada (fixed 12.4.0)', 'type' => 'Args injection/SSRF'],

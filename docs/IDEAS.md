@@ -47,11 +47,15 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## 4. Vektor baru
 
-`[ ]`
+`[x]` selesai di branch `hybrid` (`lib/mod-gravityforms.php`, `lib/recon.php`, `lib/acquire.php`, `lib/commands.php`, `lib/auto.php`; selftest 84 cek, regression 50 cek)
 
-- **Gravity Forms**: tambah CVE-2026-121566 (`copy_post_image`) dan CVE-2026-118130 (`upload_tmp_file`) di luar 19513 yang sudah ada → nambah jalur file write/polyglot.
-- **Generic config/backup scanner**: `.env`, `wp-config.php.bak/.old/~`, `.git/`, `debug.log`, `*.sql`, xmlrpc pingback SSRF, REST user enum → hasilnya bisa jadi kredensial/vektor di `auto_plan()`.
-- Update `vuln_db()` + `auto_plan()` tiap modul baru.
+- **Gravity Forms CVE-2026-121566 (`copy_post_image`)** — jalur unauth baru lewat form GF yang punya field **post_image** (+ post fields). `gf_try_copy_post_image()` submit sync multipart (input file post_image = shell `.php`); file mendarat di `uploads/gravity_forms/<form>-<hash>/<y>/<m>/`, lalu `create_post` → `media_handle_upload` → **`copy_post_image`** nge-copy ke `wp_upload_dir()` (`uploads/<Y>/<M>/`) **tanpa validasi ekstensi** → `.php` mendarat di media dir + **DIEKSEKUSI** (shell v4). Prasyarat (jujur): GF ≤ 3.2.2, form post publik, `allowedExtensions` field memuat ekstensi payload (atau site buang ekstensi itu dari deny-list GF), dan mimes/finfo site kenal ekstensi (php → `text/x-php`) — selainya polyglot image statis (ke-copy, gak dieksekusi).
+  - **Oracle `wp_hash()`** (`gf_oracle_keys()` + `gf_oracle_state_url()`): admin-ajax `gform_submit_form` (nopriv) + `current_page_url` → `state_<form>.url` bocorin `wp_hash(site_url)` (dasar **public key** REST v1, 10 char) dan `wp_hash(admin_email)` (dasar **private key**, 15 char). Triik `email?/?a:b`: `/?` sebelum `:` bikin `wp_kses_bad_protocol_once` skip strip protocol, dan `esc_url` gak prepend `http://` karena string udah ada `:`. `gf_rest_signed_url()` = HMAC-SHA1 `"pub:METHOD:path:expires"` → REST v1 (`gfapi_route`) tertanda tangan.
+- **Gravity Forms CVE-2026-118130 (`upload_tmp_file`)** — bypass ekstensi (empty allow-list segment; deny-list dicek ke raw filename vs `sanitize_file_name`; allow-list mematikan cek MIME). Ditanggung modul File Upload yang sudah ada + entri `vuln_db` (max 3.2.2).
+- **Generic config/backup scanner** (`misc_checks()`): `.env`, `.git/HEAD` + `.git/config`, `*.sql` (dump/database/wordpress/wp/db/site/backup/data), plus `debug.log` + backup wp-config (sudah ada), dan **xmlrpc pingback SSRF** (`pingback.ping` → server fetch source URL). `enum_users()` sudah REST (`wp/v2/users`) + author archive. Temuan dicetak `scan`/`vuln` + direkam di `checks`.
+- `vuln_db()`: nambah `gravityforms` **CVE-2026-121566** (`Post image copy -> RCE`) + **CVE-2026-118130** (`Upload -> RCE`) max `3.2.2` (fixed 3.2.3); 19513 tetap max 3.2.1. `auto_vector_map()['gravityforms']` = shell. Entri gravityforms `acquire_shell()` coba `try_gravityforms()` lalu `gf_try_copy_post_image()`.
+- **Terverifikasi lab** (WP 7.2 + GF 3.2.2, `php -S 127.0.0.1:8080`): `shell --only gravityforms` → `copy_post_image -> bbhx.php ke-copy ke media dir + DIEKSEKUSI -> uploads/2027/01/bbhx1.php` → ACCESS GRANTED shell v4. Mu-plugin lab `bbhx-gf-mimes.php` simulasi "site yang allow .php" (`upload_mimes`/`mime_types` php=`text/x-php` + buang php dari deny-list GF); tanpa itu yang mendarat polyglot image (dilapor jujur).
+- **Belum / batas**: jalur REST v1 (`gf_oracle_keys`/`gf_rest_signed_url`) sudah unit-tested (parse state + signature) tapi **bukan** jalur utama post_image — submit file butuh sync multipart (`GFAPI::submit_form` REST v1 cuma terima JSON `input_values`, gak bisa multipart file). Rantai `--auto-full` penuh buat vektor ini belum dites live (baru `shell --only`). `gf_oracle_keys()` butuh nebak admin_email (kandidat) buat private key.
 
 ## 5. Proxy pool + WAF adaptive
 
@@ -78,5 +82,6 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 - Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)**, lalu **2 (auto full-chain: aman default, `--auto-full`, `--auto-cleanup`, `--auto-wipe`, fallback cross-lane)** - tiga-tiganya sudah selesai di branch `hybrid`.
 - Poin 5 (**proxy pool + WAF adaptive**: deteksi Cloudflare/Imunify/Wordfence/429, backoff, rotasi proxy/UA, statistik `http.waf`) juga sudah selesai.
 - Poin 6 (**report HTML mandiri** dari JSONL swarm/JSON engine, escape XSS, redaksi rahasia) juga sudah selesai.
-- Berikutnya: **poin 4 (vektor baru: Gravity Forms CVE-2026-121566 copy_post_image / CVE-2026-118130 upload_tmp_file, generic config/backup scanner)**, plus opsional `curl_cffi` buat impersonate TLS/JA3.
+- Poin 4 (**vektor baru: Gravity Forms CVE-2026-121566 `copy_post_image` / CVE-2026-118130 `upload_tmp_file`, generic config/backup scanner `.env`/`.git`/`*.sql`/pingback SSRF**) juga sudah selesai.
+- Berikutnya: opsional `curl_cffi` buat impersonate TLS/JA3, atau chain `--auto-full` buat vektor copy_post_image.
 - Semua fitur buat pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites.

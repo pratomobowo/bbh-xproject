@@ -351,21 +351,23 @@ def main() -> int:
     swarm_tmp = tempfile.mkdtemp(prefix="bbhx_swarm_")
     php_srv_proc: subprocess.Popen[bytes] | None = None
     post_tmp = tempfile.mkdtemp(prefix="bbhx_post_")
+    gf_tmp = tempfile.mkdtemp(prefix="bbhx_gf_")
+    gf_proc: subprocess.Popen[bytes] | None = None
     state_file_cleanup: list[str] = []
     try:
         # ---- 1. selftest teks
         rc, out, err, ms = run_cli(["selftest", "--no-color"], timeout=180)
         plus, minus = out.count("[+]"), out.count("[-]")
-        check("selftest teks 79 hijau", rc == 0 and plus == 79 and minus == 0,
+        check("selftest teks 84 hijau", rc == 0 and plus == 84 and minus == 0,
               f"exit={rc} plus={plus} minus={minus} {int(ms)}ms")
 
         # ---- 2. selftest JSON
         rc, out, err, ms = run_cli(["selftest", "--json"], timeout=180)
         j = parse_json(out)
         st = (j or {}).get("selftest") or {}
-        check("selftest --json ok=true total=79 failed=0",
+        check("selftest --json ok=true total=84 failed=0",
               rc == 0 and j is not None and j.get("ok") is True
-              and st.get("total") == 79 and st.get("failed") == 0,
+              and st.get("total") == 84 and st.get("failed") == 0,
               f"exit={rc} ok={(j or {}).get('ok')} total={st.get('total')} failed={st.get('failed')}")
 
         # ---- 3. doctor
@@ -1109,6 +1111,53 @@ def main() -> int:
               rep_ok2 and rep_ok3,
               f"rc2={rc2} no_raw={('<details>' not in html2)} rc3={rc3} rc4={rc4} rc5={rc5}")
         shutil.rmtree(rep_tmp, ignore_errors=True)
+
+        # ---- 12. GF CVE-2026-121566/118130 + scanner (.env/.git/.sql/pingback) via php -S mock
+        if php:
+            gf_site = os.path.join(gf_tmp, "site")
+            os.makedirs(os.path.join(gf_site, "wp-content", "plugins", "gravityforms"), exist_ok=True)
+            os.makedirs(os.path.join(gf_site, ".git"), exist_ok=True)
+            with open(os.path.join(gf_site, "index.html"), "w", encoding="utf-8") as fh:
+                fh.write('<html><head><meta name="generator" content="WordPress 7.2" /></head><body>'
+                         'wp-includes <link href="/wp-content/plugins/gravityforms/x.css"></body></html>')
+            with open(os.path.join(gf_site, ".env"), "w", encoding="utf-8") as fh:
+                fh.write("APP_ENV=prod\nDB_PASSWORD=sup3r\n")
+            with open(os.path.join(gf_site, ".git", "HEAD"), "w", encoding="utf-8") as fh:
+                fh.write("ref: refs/heads/main\n")
+            with open(os.path.join(gf_site, ".git", "config"), "w", encoding="utf-8") as fh:
+                fh.write("[core]\n\trepositoryformatversion = 0\n")
+            with open(os.path.join(gf_site, "dump.sql"), "w", encoding="utf-8") as fh:
+                fh.write("-- MySQL dump\nCREATE TABLE wp_posts (id int);\nINSERT INTO wp_posts VALUES (1);\n")
+            with open(os.path.join(gf_site, "wp-content", "plugins", "gravityforms", "change_log.txt"), "w", encoding="utf-8") as fh:
+                fh.write("### 3.2.2 | 2026-11-05\n- stuff\n### 3.2.1 | 2026-10-01\n")
+            with open(os.path.join(gf_site, "xmlrpc.php"), "w", encoding="utf-8") as fh:
+                fh.write('<?xml version="1.0"?><methodResponse><params><param><value><string>XML-RPC</string></value></param></params></methodResponse>')
+            gf_port = free_port()
+            gf_proc = subprocess.Popen([php, "-S", f"127.0.0.1:{gf_port}", "-t", gf_site], cwd=gf_site,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            gf_ready = False
+            for _ in range(60):
+                try:
+                    s = socket.create_connection(("127.0.0.1", gf_port), timeout=0.2)
+                    s.close()
+                    gf_ready = True
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            gf_url = f"http://127.0.0.1:{gf_port}"
+            rc12, out12, err12, ms12 = run_cli(["scan", "-u", gf_url, "--json", "--timeout", "20"], timeout=180)
+            j12 = parse_json(out12)
+            misc12 = (j12 or {}).get("checks") or {}
+            vulns12 = (j12 or {}).get("vulns") or []
+            gf_cves12 = " ".join(str(v.get("cve", "")) for v in vulns12 if str(v.get("target", "")).startswith("gravityforms"))
+            ok12 = (rc12 == 0 and j12 is not None and gf_ready
+                    and misc12.get("env") is True and misc12.get("git") is True
+                    and "dump.sql" in (misc12.get("sql") or [])
+                    and misc12.get("pingback") is True
+                    and "CVE-2026-121566" in gf_cves12 and "CVE-2026-118130" in gf_cves12)
+            check("scan: .env/.git/.sql bocor + pingback + vuln gravityforms 121566+118130 (3.2.2)", ok12,
+                  f"exit={rc12} ready={gf_ready} env={misc12.get('env')} git={misc12.get('git')} "
+                  f"sql={misc12.get('sql')} pb={misc12.get('pingback')} gf=[{gf_cves12}] err={err12.strip()[:80]}")
     finally:
         for srv in (site, proxy, proxy2, php_srv, shell_srv, waf_srv):
             try:
@@ -1125,6 +1174,15 @@ def main() -> int:
                     php_srv_proc.kill()
                 except Exception:
                     pass
+        if gf_proc is not None:
+            try:
+                gf_proc.terminate()
+                gf_proc.wait(timeout=5)
+            except Exception:
+                try:
+                    gf_proc.kill()
+                except Exception:
+                    pass
         for sfp in state_file_cleanup:
             try:
                 os.remove(sfp)
@@ -1132,6 +1190,7 @@ def main() -> int:
                 pass
         shutil.rmtree(swarm_tmp, ignore_errors=True)
         shutil.rmtree(post_tmp, ignore_errors=True)
+        shutil.rmtree(gf_tmp, ignore_errors=True)
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     failed = len(RESULTS) - passed
