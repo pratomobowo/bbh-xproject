@@ -295,6 +295,8 @@ function bbhx_json_action_key($action) {
         'wpadmin' => 'wpadmin', 'wpusers' => 'wpusers', 'wpuserdel' => 'wpuserdel',
         'wpplugins' => 'wpplugins', 'wpplugin' => 'wpplugin', 'wpthemes' => 'wpthemes',
         'wpposts' => 'wpposts', 'wppost' => 'wppost', 'wpconfig' => 'wpconfig', 'wpcli' => 'wpcli',
+        'harvest' => 'harvest', 'privesc' => 'privesc', 'pivot' => 'pivot', 'persist' => 'persist',
+        'cleanup' => 'cleanup', 'wipe' => 'wipe',
         'upgrade' => 'upgrade', 'ics' => 'ics_inject', 'hfe' => 'hfe', 'stack' => 'stack',
         'php2shell' => 'php2shell', 'auto' => 'auto', 'exploit' => 'auto', 'selftest' => 'selftest',
     ];

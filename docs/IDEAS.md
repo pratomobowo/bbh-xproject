@@ -29,13 +29,17 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## 3. Post-exploit lebih galak (aksi baru shell v4 + CLI)
 
-`[ ]` (target implementasi kedua)
+`[x]` selesai di branch `hybrid` (`lib/shell.php`, `lib/commands.php`, `bbhx.php`, `lib/core.php`, `bbhxlib/tty.py`; selftest 76 cek, regression 38 cek)
 
-- `harvest`: auto-kumpulin `wp-config.php` creds, `wp_users` hash, token/API key di `wp_options`/plugin, `.env`, `.git/config`, private key, file backup — output JSON rapi.
-- `privesc`: checklist otomatis `sudo -n -l`, SUID/SGID, cron writable, docker socket, `wp-config.php` writable, capabilities → peluang naik root.
-- `pivot`: portscan / curl internal dari server target (127.0.0.1, RFC1918), baca env/metadata cloud.
-- `persist` diperkuat (mu-plugin + drop-in + cron) dan `cleanup`/`wipe`: hapus shell, persist, user `bbhx_*`, komentar, cache, backup wp-config.
-- **Terminal interaktif Python** lewat HTTP shell: persistent cwd, history, upload/download, auto-reconnect (`python bbhx.py tty -u URL --shell URL`).
+- **Payload shell v4** (`lib/shell.php`): helper + aksi baru `harvest`, `privesc`, `pivot`, `persist` (diperkuat), `cleanup`, `wipe` (butuh `confirm=1`; cleanup/wipe gak pernah jalan tanpa konfirmasi).
+- **CLI** (`bbhx.php`): action `harvest`, `privesc`, `pivot [--hosts h1,h2] [--ports p1,p2] [--no-meta]`, `persist [--op mu,dropin,ini,cron] [--dir PATH]`, `cleanup|wipe --force [--paths f1,f2]`; semua masuk JSON seragam.
+- `harvest`: wp-config (define + secrets), `wp_users` hash + tipe, `wp_options` sensitif (pass/secret/token/api key/license/smtp/webhook/aws/private), `.env`, `.git/config` (kredensial di-mask), private key, backup/log, env var sensitif; scan file dibatasi docroot/cwd/folder shell (skip `wp-admin`/`wp-includes`/`.git`/`node_modules`, maks 3000 file, depth 4).
+- `privesc`: user/uid/gid, `whoami /groups` (Windows) atau `id` (POSIX), `sudo -n -l`, SUID/SGID, `getcap`, cron writable, `wp-config.php` writable, docker/podman socket, `/etc/shadow` readable, env secrets → daftar `potentials`.
+- `pivot`: portscan TCP loopback + `SERVER_ADDR` + hostname + gateway (`/proc/net/route`) + `--hosts`, banner grab (HEAD utk port HTTP), metadata cloud (AWS IMDSv1+IMDSv2, GCP, Azure, DO, Alibaba, OpenStack; timeout 0.8s), `/proc/1/cgroup` + `/.dockerenv`, env secrets.
+- `persist` diperkuat: mu-plugin (default `wp-content/mu-plugins/bbhx-persist.php` atau `--dir`), drop-in `wp-content/advanced-cache.php`, `.user.ini` (`auto_prepend_file`), cron `BBHX_CRON` tiap menit (POSIX); file asing **tidak ditimpa** (dilaporkan `skipped`).
+- `cleanup`: hapus drop-in/`.user.ini`/mu-plugin bertanda bbhx, entry cron bbhx, restore `wp-config.php` dari `.bbhx-bak`, hapus user `bbhx_*`/`bbhx-ap*`/`wp_svc_*` + usermeta, komentar `bbhx*` + commentmeta, file ekstra `--paths`; `wipe` = cleanup + `unlink` file shell sendiri.
+- **Terminal interaktif Python**: `python bbhx.py tty -u URL [--shell URL] [--key K] [--cmd CMD]` — cwd persisten (`cd`, `pwd`), history (`~/.bbhx_tty_history`), builtin download/upload (multipart), auto-reconnect/retry, raw line editor (msvcrt/termios, fallback `input()`), shell URL dari `--shell` atau state file engine (`bbhx_state_<md5(base)>.json` → `shell.url`).
+- **Belum**: auto-`--auto-full` yang manggil harvest/persist dari `auto` (poin 2), pivot ke seluruh RFC1918 (sekarang loopback/local + `--hosts`), cache/user session cleanup selain yang disebut di atas.
 
 ## 4. Vektor baru
 
@@ -62,5 +66,5 @@ Status: `[ ]` belum, `[~]` jalan sebagian, `[x]` selesai.
 
 ## Catatan eksekusi
 
-- Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)**.
+- Prioritas yang dipilih: **1 (swarm + proxy pool)** dulu, lalu **3 (post-exploit: harvest/privesc/pivot/persist/cleanup + tty Python)** — dua-duanya sudah selesai di branch `hybrid`.
 - Semua fitur buat pengujian ke sistem yang lo punya sendiri atau yang lo punya izin tertulis buat dites.
